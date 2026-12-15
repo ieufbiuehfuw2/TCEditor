@@ -21,7 +21,6 @@ What's inside of enhanced editor:
 * Envelope presets
 * Lasso selection tool: press E or use the "Lasso" editor button to select tiles, quads or sounds with a freehand polygon; the tool turns itself off after a selection.
 * Map optimization: improved performance when zoomed far out (zoom limit raised to 10000), can be toggled in Settings → "Map optimization".
-* Start menu version display and automatic update check against the latest GitHub release, with a download button.
 ------------------------------------
 All the code was written by AI. I can't code, I can only make maps and store ideas inside of my brain.
 If you will have any issues feel free to write me in discord @wee.tw
