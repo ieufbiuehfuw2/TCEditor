@@ -16,11 +16,17 @@
 
 #include <base/color.h>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <unordered_set>
+#include <vector>
 
 void CMapView::CState::Reset(CEditor *pEditor)
 {
-	m_Zoom = CSmoothValue(200.0f, 10.0f, 2000.0f);
+	// TClient: the old zoom-out cap (2000) was too tight for large design
+	// maps. Keep the same starting zoom but allow 5x more zoom-out.
+	m_Zoom = CSmoothValue(200.0f, 10.0f, 10000.0f);
 	m_Zoom.OnInit(pEditor);
 	m_WorldZoom = 1.0f;
 	m_WorldOffset = vec2(0.0f, 0.0f);
@@ -35,6 +41,8 @@ void CMapView::CState::Reset(CEditor *pEditor)
 	m_LineEndWx = 0;
 	m_LineEndWy = 0;
 	m_LineWidth = 1;
+	m_LassoActive = false;
+	m_vLassoPoints.clear();
 }
 
 void CMapView::OnInit(CEditor *pEditor)
@@ -106,6 +114,10 @@ void CMapView::RenderEditorMap()
 			Map()->m_pSwitchLayer->m_Visible = AnyHidden;
 	}
 
+	// TClient: envelope values are constant for one editor frame. Cache them so
+	// quads/sounds sharing an envelope do not re-evaluate it for every item.
+	Map()->m_EnvelopeEvaluator.ResetFrameCache();
+
 	for(auto &pGroup : Map()->m_vpGroups)
 	{
 		if(pGroup->m_Visible)
@@ -116,9 +128,10 @@ void CMapView::RenderEditorMap()
 	if(Map()->m_pGameGroup->m_Visible)
 	{
 		Map()->m_pGameGroup->MapScreen();
+		const CScreenRect GameGroupScreenRect = Graphics()->GetScreen();
 		for(auto &pLayer : Map()->m_pGameGroup->m_vpLayers)
 		{
-			if(pLayer->m_Visible && pLayer->IsEntitiesLayer())
+			if(pLayer->m_Visible && pLayer->IsEntitiesLayer() && pLayer->IsVisibleInRect(GameGroupScreenRect))
 				pLayer->Render(Map());
 		}
 	}
@@ -131,8 +144,117 @@ void CMapView::RenderEditorMap()
 	}
 }
 
+// TClient: bounding box and preview rendering for the lasso selection tool
+static CUIRect LassoPolygonBounds(const std::vector<vec2> &vPolygon)
+{
+	CUIRect Bounds;
+	Bounds.x = 0.0f;
+	Bounds.y = 0.0f;
+	Bounds.w = 0.0f;
+	Bounds.h = 0.0f;
+	if(vPolygon.empty())
+		return Bounds;
+	float MinX = vPolygon[0].x;
+	float MaxX = MinX;
+	float MinY = vPolygon[0].y;
+	float MaxY = MinY;
+	for(const vec2 &Point : vPolygon)
+	{
+		MinX = std::min(MinX, Point.x);
+		MaxX = std::max(MaxX, Point.x);
+		MinY = std::min(MinY, Point.y);
+		MaxY = std::max(MaxY, Point.y);
+	}
+	Bounds.x = MinX;
+	Bounds.y = MinY;
+	Bounds.w = MaxX - MinX;
+	Bounds.h = MaxY - MinY;
+	return Bounds;
+}
+
+static void RenderLassoPolygon(IGraphics *pGraphics, const std::vector<vec2> &vRecorded, vec2 Cursor, bool HasCursor, float WorldPerPixel)
+{
+	std::vector<vec2> vPolygon = vRecorded;
+	if(HasCursor && (vPolygon.empty() || distance(vPolygon.back(), Cursor) > 1e-4f))
+		vPolygon.push_back(Cursor);
+	if(vPolygon.size() < 2)
+		return;
+
+	if(vPolygon.size() >= 3)
+	{
+		// even-odd scanline fill, split into horizontal strips
+		const CUIRect Bounds = LassoPolygonBounds(vPolygon);
+		const float StripHeight = std::max(1e-4f, 2.0f * WorldPerPixel);
+		std::vector<float> vIntersections;
+		pGraphics->TextureClear();
+		pGraphics->QuadsBegin();
+		pGraphics->SetColor(ColorRGBA(0.35f, 0.7f, 1.0f, 0.18f));
+		for(float Y = Bounds.y; Y < Bounds.y + Bounds.h; Y += StripHeight)
+		{
+			const float ScanY = Y + StripHeight * 0.5f;
+			vIntersections.clear();
+			for(size_t i = 0; i < vPolygon.size(); i++)
+			{
+				const vec2 &A = vPolygon[i];
+				const vec2 &B = vPolygon[(i + 1) % vPolygon.size()];
+				if((A.y <= ScanY && B.y > ScanY) || (B.y <= ScanY && A.y > ScanY))
+				{
+					const float T = (ScanY - A.y) / (B.y - A.y);
+					vIntersections.push_back(A.x + T * (B.x - A.x));
+				}
+			}
+			std::sort(vIntersections.begin(), vIntersections.end());
+			for(size_t k = 0; k + 1 < vIntersections.size(); k += 2)
+			{
+				const float X0 = vIntersections[k];
+				const float X1 = vIntersections[k + 1];
+				if(X1 <= X0)
+					continue;
+				const IGraphics::CQuadItem Item(X0, Y, X1 - X0, StripHeight);
+				pGraphics->QuadsDrawTL(&Item, 1);
+			}
+		}
+		pGraphics->QuadsEnd();
+	}
+
+	// outline (two offset lines for better visibility)
+	pGraphics->TextureClear();
+	pGraphics->LinesBegin();
+	pGraphics->SetColor(ColorRGBA(0.35f, 0.7f, 1.0f, 0.95f));
+	const float Offset = std::max(WorldPerPixel, 1e-6f);
+	for(size_t i = 0; i < vPolygon.size(); i++)
+	{
+		const vec2 &A = vPolygon[i];
+		const vec2 &B = vPolygon[(i + 1) % vPolygon.size()];
+		const IGraphics::CLineItem aLines[3] = {
+			IGraphics::CLineItem(A.x, A.y, B.x, B.y),
+			IGraphics::CLineItem(A.x, A.y + Offset, B.x, B.y + Offset),
+			IGraphics::CLineItem(A.x + Offset, A.y, B.x + Offset, B.y)};
+		pGraphics->LinesDraw(aLines, 3);
+	}
+	pGraphics->LinesEnd();
+}
+
+void CMapView::ToggleLasso()
+{
+	Map()->m_MapViewState.m_LassoActive = !Map()->m_MapViewState.m_LassoActive;
+	Map()->m_MapViewState.m_vLassoPoints.clear();
+	if(Map()->m_MapViewState.m_ActiveOp == EActiveOp::LASSO)
+	{
+		Map()->m_MapViewState.m_ActiveOp = EActiveOp::NONE;
+		Ui()->SetActiveItem(nullptr);
+	}
+}
+
 void CMapView::Render(CUIRect View)
 {
+	// TClient: E toggles the lasso selection tool
+	if(!Editor()->m_ShowPicker && Editor()->m_Dialog == DIALOG_NONE && CLineInput::GetActiveInput() == nullptr && !Ui()->IsPopupOpen() &&
+		Input()->KeyPress(KEY_E) && !Input()->ModifierIsPressed() && !Input()->ShiftIsPressed())
+	{
+		ToggleLasso();
+	}
+
 	// render all good stuff
 	if(!Editor()->m_ShowPicker)
 	{
@@ -443,14 +565,21 @@ void CMapView::Render(CUIRect View)
 						str_copy(Editor()->m_aTooltip, pExplanation);
 				}
 			}
+			else if(Map()->m_MapViewState.m_LassoActive && (Editor()->m_pBrush->IsEmpty() || (Input()->ShiftIsPressed() && Map()->SelectedLayerType(0, LAYERTYPE_TILES) != nullptr)))
+			{
+				if(Map()->m_MapViewState.m_ActiveOp == EActiveOp::LASSO)
+					str_copy(Editor()->m_aTooltip, "Lasso selection: release the left mouse button to finish selecting.");
+				else
+					str_copy(Editor()->m_aTooltip, "Lasso selection active: hold the left mouse button and draw around the area to select. Press E to cancel.");
+			}
 			else if(Editor()->m_pBrush->IsEmpty() && Map()->SelectedLayerType(0, LAYERTYPE_QUADS) != nullptr)
-				str_copy(Editor()->m_aTooltip, "Use left mouse button to drag and create a brush. Hold shift to select multiple quads. Press R to rotate selected quads. Use ctrl+right click to select layer.");
+				str_copy(Editor()->m_aTooltip, "Use left mouse button to drag and create a brush. Hold shift to select multiple quads. Press R to rotate selected quads. Use ctrl+right click to select layer. Press E for the lasso selection tool.");
 			else if(Editor()->m_pBrush->IsEmpty())
 			{
 				if(g_Config.m_EdLayerSelector)
-					str_copy(Editor()->m_aTooltip, "Use left mouse button to drag and create a brush. Use ctrl+right click to select layer of hovered tile.");
+					str_copy(Editor()->m_aTooltip, "Use left mouse button to drag and create a brush. Use ctrl+right click to select layer of hovered tile. Press E for the lasso selection tool.");
 				else
-					str_copy(Editor()->m_aTooltip, "Use left mouse button to drag and create a brush.");
+					str_copy(Editor()->m_aTooltip, "Use left mouse button to drag and create a brush. Press E for the lasso selection tool.");
 			}
 			else
 			{
@@ -588,6 +717,23 @@ void CMapView::Render(CUIRect View)
 						Ui()->MapScreen();
 					}
 				}
+				else if(Map()->m_MapViewState.m_ActiveOp == EActiveOp::LASSO)
+				{
+					if(Ui()->MouseButton(0))
+					{
+						std::vector<vec2> &vPoints = Map()->m_MapViewState.m_vLassoPoints;
+						const vec2 Pos(wx, wy);
+						if(vPoints.empty() || distance(vPoints.back(), Pos) >= 3.0f * MouseWorldScale())
+							vPoints.push_back(Pos);
+					}
+					std::shared_ptr<CLayerGroup> pGroup = Map()->SelectedGroup();
+					if(pGroup)
+					{
+						pGroup->MapScreen();
+						RenderLassoPolygon(Graphics(), Map()->m_MapViewState.m_vLassoPoints, vec2(wx, wy), Inside, MouseWorldScale());
+						Ui()->MapScreen();
+					}
+				}
 			}
 			else
 			{
@@ -596,8 +742,20 @@ void CMapView::Render(CUIRect View)
 					Editor()->m_pBrush->Clear();
 				}
 
+				// TClient: lasso selection replaces the rectangular selection drag
+				std::shared_ptr<CLayerTiles> pSelectedTiles = std::static_pointer_cast<CLayerTiles>(Map()->SelectedLayerType(0, LAYERTYPE_TILES));
+				const bool LassoSelecting = Map()->m_MapViewState.m_LassoActive && !Editor()->m_ShowPicker &&
+					(Editor()->m_pBrush->IsEmpty() || (Input()->ShiftIsPressed() && pSelectedTiles));
+
 				// TClient: bucket fill tools consume the click when active
-				if(Editor()->m_BucketEEnabled && !Editor()->m_pBrush->IsEmpty() && !Input()->ModifierIsPressed() && !Input()->ShiftIsPressed() && Ui()->MouseButton(0) && Map()->m_MapViewState.m_ActiveOp == EActiveOp::NONE && !Editor()->QuadKnife()->IsActive() && !Editor()->m_ShowPicker)
+				if(LassoSelecting && !Input()->ModifierIsPressed() && Ui()->MouseButton(0) && Map()->m_MapViewState.m_ActiveOp == EActiveOp::NONE && !Editor()->QuadKnife()->IsActive())
+				{
+					Ui()->SetActiveItem(Editor()->MapView());
+					Map()->m_MapViewState.m_ActiveOp = EActiveOp::LASSO;
+					Map()->m_MapViewState.m_vLassoPoints.clear();
+					Map()->m_MapViewState.m_vLassoPoints.push_back(vec2(wx, wy));
+				}
+				else if(Editor()->m_BucketEEnabled && !Editor()->m_pBrush->IsEmpty() && !Input()->ModifierIsPressed() && !Input()->ShiftIsPressed() && Ui()->MouseButton(0) && Map()->m_MapViewState.m_ActiveOp == EActiveOp::NONE && !Editor()->QuadKnife()->IsActive() && !Editor()->m_ShowPicker)
 				{
 					if(Ui()->CheckActiveItem(nullptr))
 					{
@@ -674,11 +832,68 @@ void CMapView::Render(CUIRect View)
 						Editor()->m_pBrush->m_ParallaxY = pGroup->m_ParallaxY;
 						Editor()->m_pBrush->Render(Map());
 
-						CUIRect BorderRect;
-						BorderRect.x = 0.0f;
-						BorderRect.y = 0.0f;
-						Editor()->m_pBrush->GetSize(&BorderRect.w, &BorderRect.h);
-						BorderRect.DrawOutline(ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f));
+						bool HasLassoBrush = false;
+						for(const auto &pBrushLayer : Editor()->m_pBrush->m_vpLayers)
+						{
+							if(pBrushLayer->m_Type == LAYERTYPE_TILES && static_cast<const CLayerTiles *>(pBrushLayer.get())->m_LassoBrush)
+							{
+								HasLassoBrush = true;
+								break;
+							}
+						}
+						if(HasLassoBrush)
+						{
+							// TClient: draw the outline of the lasso-shaped tiles
+							// themselves instead of the bounding rectangle
+							std::vector<IGraphics::CLineItem> vLines;
+							for(const auto &pBrushLayer : Editor()->m_pBrush->m_vpLayers)
+							{
+								if(pBrushLayer->m_Type != LAYERTYPE_TILES)
+									continue;
+								const CLayerTiles *pTiles = static_cast<const CLayerTiles *>(pBrushLayer.get());
+								if(!pTiles->m_LassoBrush)
+									continue;
+								const auto Filled = [&](int x, int y) {
+									return x >= 0 && y >= 0 && x < pTiles->m_Width && y < pTiles->m_Height && pTiles->GetTile(x, y).m_Index != 0;
+								};
+								for(int y = 0; y < pTiles->m_Height; y++)
+								{
+									for(int x = 0; x < pTiles->m_Width; x++)
+									{
+										if(!Filled(x, y))
+											continue;
+										const float X0 = x * 32.0f;
+										const float Y0 = y * 32.0f;
+										const float X1 = X0 + 32.0f;
+										const float Y1 = Y0 + 32.0f;
+										if(!Filled(x, y - 1))
+											vLines.emplace_back(X0, Y0, X1, Y0);
+										if(!Filled(x, y + 1))
+											vLines.emplace_back(X0, Y1, X1, Y1);
+										if(!Filled(x - 1, y))
+											vLines.emplace_back(X0, Y0, X0, Y1);
+										if(!Filled(x + 1, y))
+											vLines.emplace_back(X1, Y0, X1, Y1);
+									}
+								}
+							}
+							if(!vLines.empty())
+							{
+								Graphics()->TextureClear();
+								Graphics()->LinesBegin();
+								Graphics()->SetColor(ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f));
+								Graphics()->LinesDraw(vLines.data(), vLines.size());
+								Graphics()->LinesEnd();
+							}
+						}
+						else
+						{
+							CUIRect BorderRect;
+							BorderRect.x = 0.0f;
+							BorderRect.y = 0.0f;
+							Editor()->m_pBrush->GetSize(&BorderRect.w, &BorderRect.h);
+							BorderRect.DrawOutline(ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f));
+						}
 					}
 				}
 			}
@@ -712,14 +927,39 @@ void CMapView::Render(CUIRect View)
 						{
 							Editor()->UpdateHotQuadPoint(pLayer.get());
 
+							const bool HandleLod = Editor()->IsHandleLodActive();
+							const float HandleMargin = 8.0f * MouseWorldScale();
+							std::unordered_set<int> SelectedQuads;
+							if(HandleLod)
+							{
+								SelectedQuads.reserve(Map()->m_vSelectedQuads.size());
+								for(int Selected : Map()->m_vSelectedQuads)
+									SelectedQuads.insert(Selected);
+							}
+							const uintptr_t ActiveAddr = (uintptr_t)Ui()->ActiveItem();
+							const uintptr_t HotAddr = (uintptr_t)Ui()->HotItem();
+
 							Graphics()->TextureClear();
 							Graphics()->QuadsBegin();
 							for(size_t i = 0; i < pLayer->m_vQuads.size(); i++)
 							{
-								for(int v = 0; v < 4; v++)
-									Editor()->DoQuadPoint(LayerIndex, pLayer, &pLayer->m_vQuads[i], i, v);
+								CQuad *pQuad = &pLayer->m_vQuads[i];
+								const uintptr_t PointsBegin = (uintptr_t)&pQuad->m_aPoints[0];
+								const uintptr_t PointsEnd = PointsBegin + sizeof(pQuad->m_aPoints);
+								const bool ActiveOrHot = (ActiveAddr >= PointsBegin && ActiveAddr < PointsEnd) ||
+									(HotAddr >= PointsBegin && HotAddr < PointsEnd);
+								if(!ActiveOrHot)
+								{
+									if(HandleLod && SelectedQuads.find((int)i) == SelectedQuads.end())
+										continue;
+									if(!Editor()->IsQuadVisibleInView(pQuad, HandleMargin))
+										continue;
+								}
 
-								Editor()->DoQuad(LayerIndex, pLayer, &pLayer->m_vQuads[i], i);
+								for(int v = 0; v < 4; v++)
+									Editor()->DoQuadPoint(LayerIndex, pLayer, pQuad, i, v);
+
+								Editor()->DoQuad(LayerIndex, pLayer, pQuad, i);
 							}
 							Graphics()->QuadsEnd();
 						}
@@ -730,11 +970,25 @@ void CMapView::Render(CUIRect View)
 
 						Editor()->UpdateHotSoundSource(pLayer.get());
 
+						const bool HandleLod = Editor()->IsHandleLodActive();
+						const float HandleMargin = 8.0f * MouseWorldScale();
+						const void *pActiveItem = Ui()->ActiveItem();
+						const void *pHotItem = Ui()->HotItem();
+
 						Graphics()->TextureClear();
 						Graphics()->QuadsBegin();
 						for(size_t i = 0; i < pLayer->m_vSources.size(); i++)
 						{
-							Editor()->DoSoundSource(LayerIndex, &pLayer->m_vSources[i], i);
+							CSoundSource *pSource = &pLayer->m_vSources[i];
+							const bool ActiveOrHot = pActiveItem == pSource || pHotItem == pSource;
+							if(!ActiveOrHot)
+							{
+								if(HandleLod && Map()->m_SelectedSoundSource != (int)i)
+									continue;
+								if(!Editor()->IsSoundSourceVisibleInView(pSource, HandleMargin))
+									continue;
+							}
+							Editor()->DoSoundSource(LayerIndex, pSource, i);
 						}
 						Graphics()->QuadsEnd();
 					}
@@ -857,6 +1111,66 @@ void CMapView::Render(CUIRect View)
 				std::shared_ptr<IEditorAction> pAction = std::make_shared<CEditorBrushDrawAction>(Map(), Map()->m_SelectedGroup);
 				if(!pAction->IsEmpty())
 					Map()->m_EditorHistory.RecordAction(pAction);
+			}
+			else if(Map()->m_MapViewState.m_ActiveOp == EActiveOp::LASSO)
+			{
+				std::vector<vec2> &vPoints = Map()->m_MapViewState.m_vLassoPoints;
+				if(Inside)
+				{
+					const vec2 Pos(wx, wy);
+					if(vPoints.empty() || distance(vPoints.back(), Pos) >= 3.0f * MouseWorldScale())
+						vPoints.push_back(Pos);
+				}
+
+				const bool ValidPolygon = vPoints.size() >= 3 && std::abs(EditorPolygon::Area2(vPoints)) > 1e-3f;
+				if(ValidPolygon)
+				{
+					const CUIRect Bounds = LassoPolygonBounds(vPoints);
+					std::shared_ptr<CLayerTiles> pTileLayer = std::static_pointer_cast<CLayerTiles>(Map()->SelectedLayerType(0, LAYERTYPE_TILES));
+					std::shared_ptr<CLayerQuads> pQuadLayer = std::static_pointer_cast<CLayerQuads>(Map()->SelectedLayerType(0, LAYERTYPE_QUADS));
+					if(Input()->ShiftIsPressed() && pTileLayer)
+					{
+						for(size_t k = 0; k < NumEditLayers; k++)
+						{
+							size_t BrushIndex = k;
+							if(Editor()->m_pBrush->m_vpLayers.size() != NumEditLayers)
+								BrushIndex = 0;
+							std::shared_ptr<CLayer> pBrush = Editor()->m_pBrush->IsEmpty() ? nullptr : Editor()->m_pBrush->m_vpLayers[BrushIndex];
+							apEditLayers[k].second->FillSelection(Editor()->m_pBrush->IsEmpty(), pBrush.get(), Bounds, &vPoints);
+						}
+						std::shared_ptr<IEditorAction> pAction = std::make_shared<CEditorBrushDrawAction>(Map(), Map()->m_SelectedGroup);
+						Map()->m_EditorHistory.RecordAction(pAction);
+					}
+					else if(Input()->ShiftIsPressed() && Editor()->m_pBrush->IsEmpty() && pQuadLayer)
+					{
+						Map()->DeselectQuads();
+						for(size_t i = 0; i < pQuadLayer->m_vQuads.size(); i++)
+						{
+							const CQuad &Quad = pQuadLayer->m_vQuads[i];
+							const vec2 Position(fx2f(Quad.m_aPoints[4].x), fx2f(Quad.m_aPoints[4].y));
+							if(EditorPolygon::PointInPolygon(vPoints, Position) && !Map()->IsQuadSelected(i))
+								Map()->ToggleSelectQuad(i);
+						}
+					}
+					else
+					{
+						int Grabs = 0;
+						for(size_t k = 0; k < NumEditLayers; k++)
+							Grabs += apEditLayers[k].second->BrushGrab(Editor()->m_pBrush.get(), Bounds, &vPoints);
+						if(Grabs == 0)
+							Editor()->m_pBrush->Clear();
+
+						Editor()->m_ShowPickerToggle = false; // Close the tile picker after grabbing brush if it was toggled open
+						Map()->DeselectQuads();
+						Map()->DeselectQuadPoints();
+					}
+					Map()->m_MapViewState.m_LassoActive = false;
+					vPoints.clear();
+				}
+				else
+				{
+					vPoints.clear();
+				}
 			}
 
 			Map()->m_MapViewState.m_ActiveOp = EActiveOp::NONE;
@@ -1282,7 +1596,8 @@ void CMapView::UpdateZoom()
 {
 	float OldLevel = Zoom()->GetValue();
 	bool UpdatedZoom = Zoom()->UpdateValue();
-	Zoom()->SetValueRange(10.0f, g_Config.m_EdLimitMaxZoomLevel ? 2000.0f : std::numeric_limits<float>::max());
+	// TClient: 5x the original zoom-out limit (2000 -> 10000)
+	Zoom()->SetValueRange(10.0f, g_Config.m_EdLimitMaxZoomLevel ? 10000.0f : std::numeric_limits<float>::max());
 	float NewLevel = Zoom()->GetValue();
 	if(UpdatedZoom && g_Config.m_EdZoomTarget)
 		ZoomMouseTarget(NewLevel / OldLevel);

@@ -78,6 +78,8 @@ CEditorMap::CEditorMap(CEditor *pEditor) :
 	m_EnvOpTracker.Reset();
 
 	m_SelectedGroup = 0;
+	m_vSelectedGroups.clear();
+	m_RangeAnchorGroup = -1;
 	m_vSelectedLayers.clear();
 	DeselectQuads();
 	DeselectQuadPoints();

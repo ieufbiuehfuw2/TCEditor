@@ -773,12 +773,12 @@ void CEditor::RenderTilesetsBrowser()
 			{
 				// thin red ring: accent border punched with the panel color,
 				// then the regular row sheen plus a faint red tint inside
-				Row.Draw(EditorTheme::ACCENT.WithAlpha(0.9f), IGraphics::CORNER_ALL, 4.0f);
+				Row.Draw(EditorTheme::AccentColor().WithAlpha(0.9f), IGraphics::CORNER_ALL, 4.0f);
 				CUIRect RowFill = Row;
 				RowFill.Margin(1.0f, &RowFill);
 				RowFill.Draw(EditorTheme::PANEL_COLOR, IGraphics::CORNER_ALL, 3.0f);
 				RowFill.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.07f), IGraphics::CORNER_ALL, 3.0f);
-				RowFill.Draw(EditorTheme::ACCENT.WithAlpha(0.10f), IGraphics::CORNER_ALL, 3.0f);
+				RowFill.Draw(EditorTheme::AccentColor().WithAlpha(0.10f), IGraphics::CORNER_ALL, 3.0f);
 			}
 			else
 				Row.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.07f), IGraphics::CORNER_ALL, 4.0f);

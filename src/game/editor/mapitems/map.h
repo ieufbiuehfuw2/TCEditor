@@ -151,6 +151,10 @@ public:
 
 	// Selections
 	int m_SelectedGroup;
+	// TClient: multiple group selection (Ctrl+click toggles, Shift+click range)
+	// m_SelectedGroup is the active group; the vector holds every selected one
+	std::vector<int> m_vSelectedGroups;
+	int m_RangeAnchorGroup = -1;
 	std::vector<int> m_vSelectedLayers;
 	std::vector<int> m_vSelectedQuads;
 	int m_SelectedQuadPoints;

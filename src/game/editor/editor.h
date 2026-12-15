@@ -546,6 +546,14 @@ public:
 	};
 	CPopupMapTab m_PopupMapTab;
 	static CUi::EPopupMenuFunctionResult PopupGroup(void *pContext, CUIRect View, bool Active);
+	static CUi::EPopupMenuFunctionResult PopupGroupBulk(void *pContext, CUIRect View, bool Active);
+	// TClient: bulk operations on all currently selected groups
+	void DeleteSelectedGroups();
+	// Value uses the same sign convention as the group properties UI
+	// (Pos X/Y are negated). When RecordUndo is false the value is applied
+	// live without creating history entries — used while dragging a slider.
+	void ApplyGroupPropToSelection(EGroupProp Prop, int Value, bool RecordUndo = true);
+	int GetGroupPropRawValue(int GroupIndex, EGroupProp Prop) const;
 	struct SLayerPopupContext : public SPopupMenuId
 	{
 		CEditor *m_pEditor;
@@ -657,6 +665,11 @@ public:
 	bool IsSearchActive() const;
 	void UpdateSearchCollapsedGroups();
 	mutable std::vector<int> m_vSearchExpandedGroups;
+
+	// TClient: search field at the top of the images management panel; filters
+	// the displayed image list by image name
+	char m_aImagesSearch[64] = "";
+	bool IsImageSearchMatch(int ImageIndex) const;
 
 	// TClient: polygon crop tool for the selected image's preview; straight-
 	// line lasso over the image, the region is cut into a new "_cropped" image
@@ -796,6 +809,11 @@ public:
 	void PopupSelectAutomapperReferenceInvoke(int Current, float x, float y);
 	int PopupSelectAutomapperReferenceResult();
 
+	// TClient: culling / LOD helpers for editor handles when zoomed far out.
+	bool IsQuadVisibleInView(const CQuad *pQuad, float MarginWorld = 0.0f) const;
+	bool IsSoundSourceVisibleInView(const CSoundSource *pSource, float MarginWorld = 0.0f) const;
+	bool IsHandleLodActive() const;
+
 	void DoQuadEnvelopes(const CLayerQuads *pLayerQuads);
 	void DoQuadEnvPoint(const CQuad *pQuad, CEnvelope *pEnvelope, int QuadIndex, int PointIndex);
 	void DoQuadPoint(int LayerIndex, const std::shared_ptr<CLayerQuads> &pLayer, CQuad *pQuad, int QuadIndex, int v);
@@ -870,6 +888,8 @@ public:
 	static bool ReplaceSoundCallback(const char *pFilename, int StorageType, void *pUser);
 	static bool AddImage(const char *pFilename, int StorageType, void *pUser);
 	static bool AddSound(const char *pFilename, int StorageType, void *pUser);
+	// TClient: animated gif import
+	bool ImportGifImage(const char *pFilename, int StorageType);
 
 	static bool IsVanillaImage(const char *pImage);
 

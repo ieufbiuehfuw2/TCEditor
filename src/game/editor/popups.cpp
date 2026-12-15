@@ -442,6 +442,54 @@ CUi::EPopupMenuFunctionResult CEditor::PopupMenuSettings(void *pContext, CUIRect
 		}
 	}
 
+	View.HSplitTop(2.0f, nullptr, &View);
+	View.HSplitTop(12.0f, &Slot, &View);
+	{
+		Slot.VMargin(5.0f, &Slot);
+
+		CUIRect Label, Selector;
+		Slot.VSplitMid(&Label, &Selector);
+		CUIRect No, Yes;
+		Selector.VSplitMid(&No, &Yes);
+
+		pEditor->Ui()->DoLabel(&Label, "Map optimization", 10.0f, TEXTALIGN_ML);
+
+		static int s_ButtonNo = 0;
+		static int s_ButtonYes = 0;
+		if(pEditor->DoButton_Ex(&s_ButtonNo, "No", !g_Config.m_EdMapOptimization, &No, BUTTONFLAG_LEFT, "Keep full rendering detail when zoomed far out (slower on large maps).", IGraphics::CORNER_L))
+		{
+			g_Config.m_EdMapOptimization = false;
+		}
+		if(pEditor->DoButton_Ex(&s_ButtonYes, "Yes", g_Config.m_EdMapOptimization, &Yes, BUTTONFLAG_LEFT, "Reduce rendering detail when zoomed far out to keep the editor fast on large maps.", IGraphics::CORNER_R))
+		{
+			g_Config.m_EdMapOptimization = true;
+		}
+	}
+
+	View.HSplitTop(2.0f, nullptr, &View);
+	View.HSplitTop(12.0f, &Slot, &View);
+	{
+		Slot.VMargin(5.0f, &Slot);
+
+		CUIRect Label, Selector;
+		Slot.VSplitMid(&Label, &Selector);
+		CUIRect No, Yes;
+		Selector.VSplitMid(&No, &Yes);
+
+		pEditor->Ui()->DoLabel(&Label, "Standard interface", 10.0f, TEXTALIGN_ML);
+
+		static int s_ButtonNo = 0;
+		static int s_ButtonYes = 0;
+		if(pEditor->DoButton_Ex(&s_ButtonNo, "No", !g_Config.m_EdClassicUi, &No, BUTTONFLAG_LEFT, "Use the TClient dark editor interface.", IGraphics::CORNER_L))
+		{
+			g_Config.m_EdClassicUi = 0;
+		}
+		if(pEditor->DoButton_Ex(&s_ButtonYes, "Yes", g_Config.m_EdClassicUi, &Yes, BUTTONFLAG_LEFT, "Use the standard DDNet/Rushie editor interface.", IGraphics::CORNER_R))
+		{
+			g_Config.m_EdClassicUi = 1;
+		}
+	}
+
 	return CUi::POPUP_KEEP_OPEN;
 }
 
@@ -795,6 +843,114 @@ CUi::EPopupMenuFunctionResult CEditor::PopupGroup(void *pContext, CUIRect View, 
 	}
 
 	pEditor->Map()->m_LayerGroupPropTracker.End(Prop, State);
+
+	return CUi::POPUP_KEEP_OPEN;
+}
+
+// TClient: right-click menu for a multiple group selection. The same
+// properties as the single-group menu are shown, but every change is applied
+// to all selected groups at once (and recorded as one undo action).
+CUi::EPopupMenuFunctionResult CEditor::PopupGroupBulk(void *pContext, CUIRect View, bool Active)
+{
+	CEditor *pEditor = static_cast<CEditor *>(pContext);
+	CEditorMap *pMap = pEditor->Map();
+
+	std::vector<int> vIndices;
+	for(int Index : pMap->m_vSelectedGroups)
+	{
+		if(Index < 0 || Index >= (int)pMap->m_vpGroups.size())
+			continue;
+		// no group is excluded — bulk operations apply to every selected group
+		vIndices.push_back(Index);
+	}
+	if(vIndices.empty())
+		return CUi::POPUP_CLOSE_CURRENT;
+	std::sort(vIndices.begin(), vIndices.end());
+	vIndices.erase(std::unique(vIndices.begin(), vIndices.end()), vIndices.end());
+	const std::shared_ptr<CLayerGroup> &pFirst = pMap->m_vpGroups[vIndices.front()];
+
+	CUIRect Label, Button;
+	View.HSplitTop(14.0f, &Label, &View);
+	char aTitle[64];
+	str_format(aTitle, sizeof(aTitle), "%d groups selected", (int)vIndices.size());
+	pEditor->Ui()->DoLabel(&Label, aTitle, 10.0f, TEXTALIGN_ML);
+	View.HSplitTop(3.0f, nullptr, &View);
+
+	// delete all selected groups at once
+	View.HSplitTop(12.0f, &Button, &View);
+	static int s_DeleteSelectedGroupsButton = 0;
+	if(pEditor->DoButton_Editor(&s_DeleteSelectedGroupsButton, "Delete selected groups", 0, &Button, BUTTONFLAG_LEFT, "Delete every selected group as one undo action."))
+	{
+		pEditor->DeleteSelectedGroups();
+		return CUi::POPUP_CLOSE_CURRENT;
+	}
+	View.HSplitTop(3.0f, nullptr, &View);
+
+	// properties, applied to every selected group
+	CProperty aProps[] = {
+		{"Order", pMap->m_SelectedGroup, PROPTYPE_INT, 0, (int)pMap->m_vpGroups.size() - 1},
+		{"Pos X", -pFirst->m_OffsetX, PROPTYPE_INT, -1000000, 1000000},
+		{"Pos Y", -pFirst->m_OffsetY, PROPTYPE_INT, -1000000, 1000000},
+		{"Para X", pFirst->m_ParallaxX, PROPTYPE_INT, -1000000, 1000000},
+		{"Para Y", pFirst->m_ParallaxY, PROPTYPE_INT, -1000000, 1000000},
+		{"Use Clipping", pFirst->m_UseClipping, PROPTYPE_BOOL, 0, 1},
+		{"Clip X", pFirst->m_ClipX, PROPTYPE_INT, -1000000, 1000000},
+		{"Clip Y", pFirst->m_ClipY, PROPTYPE_INT, -1000000, 1000000},
+		{"Clip W", pFirst->m_ClipW, PROPTYPE_INT, 0, 1000000},
+		{"Clip H", pFirst->m_ClipH, PROPTYPE_INT, 0, 1000000},
+		{nullptr},
+	};
+
+	static int s_aBulkIds[(int)EGroupProp::NUM_PROPS] = {0};
+	int NewVal = 0;
+	auto [State, Prop] = pEditor->DoPropertiesWithState<EGroupProp>(&View, aProps, s_aBulkIds, &NewVal);
+
+	// "Order" cannot be shared by several groups; every other property can.
+	const bool IsSettable = Prop >= EGroupProp::POS_X && Prop <= EGroupProp::CLIP_H;
+
+	// Track the original values so the whole edit becomes one undo action.
+	static struct
+	{
+		bool m_Tracking = false;
+		EGroupProp m_Prop = EGroupProp::NONE;
+		std::vector<int> m_vIndices;
+		std::vector<int> m_vOriginal;
+	} s_Track;
+
+	if(s_Track.m_Tracking && IsSettable && Prop != s_Track.m_Prop)
+	{
+		// the user switched to another property mid-edit
+		s_Track.m_Tracking = false;
+	}
+	if(IsSettable && !s_Track.m_Tracking && (State == EEditState::START || State == EEditState::ONE_GO))
+	{
+		s_Track.m_Tracking = true;
+		s_Track.m_Prop = Prop;
+		s_Track.m_vIndices = vIndices;
+		s_Track.m_vOriginal.clear();
+		for(int Index : vIndices)
+			s_Track.m_vOriginal.push_back(pEditor->GetGroupPropRawValue(Index, Prop));
+	}
+
+	// TClient: apply the value immediately, on every frame — not only on
+	// release — so dragging a slider updates all selected groups at once.
+	if(IsSettable)
+		pEditor->ApplyGroupPropToSelection(Prop, NewVal, false);
+
+	if(s_Track.m_Tracking && (State == EEditState::END || State == EEditState::ONE_GO))
+	{
+		pMap->m_EditorHistory.BeginBulk();
+		for(size_t k = 0; k < s_Track.m_vIndices.size(); k++)
+		{
+			const int Index = s_Track.m_vIndices[k];
+			const int Current = pEditor->GetGroupPropRawValue(Index, s_Track.m_Prop);
+			if(s_Track.m_vOriginal[k] == Current)
+				continue;
+			pMap->m_EditorHistory.RecordAction(std::make_shared<CEditorActionEditGroupProp>(pMap, Index, s_Track.m_Prop, s_Track.m_vOriginal[k], Current));
+		}
+		pMap->m_EditorHistory.EndBulk("Edit selected groups");
+		s_Track.m_Tracking = false;
+	}
 
 	return CUi::POPUP_KEEP_OPEN;
 }

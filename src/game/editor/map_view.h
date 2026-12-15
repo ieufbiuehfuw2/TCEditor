@@ -8,6 +8,8 @@
 
 #include <base/vmath.h>
 
+#include <vector>
+
 class CLayerGroup;
 
 class CMapView : public CEditorComponent
@@ -20,6 +22,7 @@ public:
 		BRUSH_DRAW,
 		BRUSH_PAINT,
 		BRUSH_LINE,
+		LASSO,
 		PAN_WORLD,
 		PAN_EDITOR,
 	};
@@ -46,6 +49,10 @@ public:
 		int m_LineEndWy = 0;
 		int m_LineWidth = 1;
 
+		// TClient: lasso selection tool (toggle with E)
+		bool m_LassoActive = false;
+		std::vector<vec2> m_vLassoPoints;
+
 		void Reset(CEditor *pEditor);
 	};
 
@@ -66,6 +73,9 @@ public:
 	// TClient: bounded flood fill — stops at tiles that are non-air on any
 	// of the boundary layers selected in the Bucket E popup
 	void BucketFillE(float Wx, float Wy);
+
+	// TClient: toggle the lasso selection tool (E key / toolbar button)
+	void ToggleLasso();
 
 	void UpdateMouseWorld();
 	void ResetMouseDeltaWorld();

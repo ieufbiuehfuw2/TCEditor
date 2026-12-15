@@ -52,6 +52,7 @@ public:
 	bool IsEmpty() const;
 	void Clear();
 
+	bool IsImageAssigned(int ImageIndex) const;
 	void ModifyImageIndex(const FIndexModifyFunction &IndexModifyFunction);
 	void ModifyEnvelopeIndex(const FIndexModifyFunction &IndexModifyFunction);
 	void ModifySoundIndex(const FIndexModifyFunction &IndexModifyFunction);

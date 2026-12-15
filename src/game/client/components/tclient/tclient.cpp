@@ -23,6 +23,8 @@
 #include <game/version.h>
 
 static constexpr const char *TCLIENT_INFO_URL = "https://update.tclient.app/info.json";
+static constexpr const char *TCEDITOR_LATEST_RELEASE_URL = "https://api.github.com/repos/ieufbiuehfuw2/TCEditor/releases/latest";
+static constexpr const char *TCEDITOR_RELEASES_URL = "https://github.com/ieufbiuehfuw2/TCEditor/releases/latest";
 
 CTClient::CTClient()
 {
@@ -103,6 +105,7 @@ void CTClient::OnInit()
 	TextRender()->SetCustomFace(g_Config.m_TcCustomFont);
 	m_pGraphics = Kernel()->RequestInterface<IEngineGraphics>();
 	FetchTClientInfo();
+	FetchTCEditorInfo();
 
 	char aError[512] = "";
 	if(!Storage()->FileExists("tclient/gui_logo.png", IStorage::TYPE_ALL))
@@ -557,6 +560,22 @@ void CTClient::OnRender()
 		}
 	}
 
+	if(m_pTCEditorInfoTask)
+	{
+		const EHttpState State = m_pTCEditorInfoTask->State();
+		if(State == EHttpState::DONE)
+		{
+			FinishTCEditorInfo();
+			ResetTCEditorInfoTask();
+		}
+		else if(State == EHttpState::ERROR || State == EHttpState::ABORTED)
+		{
+			m_TCEditorInfoFailed = true;
+			m_FetchedTCEditorInfo = true;
+			ResetTCEditorInfoTask();
+		}
+	}
+
 	DoFinishCheck();
 }
 
@@ -633,6 +652,152 @@ void CTClient::FinishTClientInfo()
 			m_aVersionStr[1] = '\0';
 		}
 		m_FetchedTClientInfo = true;
+	}
+
+	json_value_free(pJson);
+}
+
+static const char *TCEditorVersionString(const char *pVersion)
+{
+	if(pVersion == nullptr)
+		return nullptr;
+	while(*pVersion == 'v' || *pVersion == 'V' || *pVersion == ' ' || *pVersion == '\t')
+		pVersion++;
+	return pVersion;
+}
+
+static bool ParseTCEditorVersion(const char *pVersion, int aVersion[3])
+{
+	aVersion[0] = aVersion[1] = aVersion[2] = 0;
+	pVersion = TCEditorVersionString(pVersion);
+	if(pVersion == nullptr || *pVersion == '\0')
+		return false;
+
+	int Part = 0;
+	while(*pVersion && Part < 3)
+	{
+		if(*pVersion < '0' || *pVersion > '9')
+			return false;
+		int Value = 0;
+		while(*pVersion >= '0' && *pVersion <= '9')
+		{
+			Value = Value * 10 + (*pVersion - '0');
+			pVersion++;
+		}
+		aVersion[Part++] = Value;
+		if(*pVersion == '.')
+			pVersion++;
+		else
+			break;
+	}
+	return Part > 0 && (*pVersion == '\0' || *pVersion == '-' || *pVersion == ' ');
+}
+
+static bool TCEditorVersionGreater(const int A[3], const int B[3])
+{
+	for(int i = 0; i < 3; i++)
+	{
+		if(A[i] != B[i])
+			return A[i] > B[i];
+	}
+	return false;
+}
+
+bool CTClient::NeedTCEditorUpdate() const
+{
+	return m_FetchedTCEditorInfo && !m_TCEditorInfoFailed && str_comp(m_aTCEditorVersionStr, "0") != 0;
+}
+
+void CTClient::ResetTCEditorInfoTask()
+{
+	if(m_pTCEditorInfoTask)
+	{
+		m_pTCEditorInfoTask->Abort();
+		m_pTCEditorInfoTask = nullptr;
+	}
+}
+
+void CTClient::FetchTCEditorInfo()
+{
+	if(m_pTCEditorInfoTask && !m_pTCEditorInfoTask->Done())
+		return;
+	m_pTCEditorInfoTask = HttpGet(TCEDITOR_LATEST_RELEASE_URL);
+	m_pTCEditorInfoTask->Header("Accept: application/vnd.github+json");
+	m_pTCEditorInfoTask->Header("Connection: close");
+	m_pTCEditorInfoTask->Timeout(CTimeout{10000, 0, 500, 10});
+	m_pTCEditorInfoTask->IpResolve(IPRESOLVE::V4);
+	m_pTCEditorInfoTask->FailOnErrorStatus(true);
+	Http()->Run(m_pTCEditorInfoTask);
+}
+
+void CTClient::FinishTCEditorInfo()
+{
+	json_value *pJson = m_pTCEditorInfoTask->ResultJson();
+	if(pJson == nullptr || pJson->type != json_object)
+	{
+		if(pJson != nullptr)
+			json_value_free(pJson);
+		m_TCEditorInfoFailed = true;
+		m_FetchedTCEditorInfo = true;
+		return;
+	}
+
+	const json_value &Json = *pJson;
+	const json_value &TagName = Json["tag_name"];
+	const json_value &HtmlUrl = Json["html_url"];
+	const json_value &Assets = Json["assets"];
+
+	int LatestVersion[3];
+	int CurrentVersion[3];
+	const bool Parsed = TagName.type == json_string &&
+		ParseTCEditorVersion(TagName.u.string.ptr, LatestVersion) &&
+		ParseTCEditorVersion(TCEDITOR_VERSION, CurrentVersion);
+
+	if(Parsed && TCEditorVersionGreater(LatestVersion, CurrentVersion))
+	{
+		str_copy(m_aTCEditorVersionStr, TCEditorVersionString(TagName.u.string.ptr));
+		str_copy(m_aTCEditorDownloadUrl, TCEDITOR_RELEASES_URL);
+		if(HtmlUrl.type == json_string)
+			str_copy(m_aTCEditorDownloadUrl, HtmlUrl.u.string.ptr);
+
+		if(Assets.type == json_array)
+		{
+			const char *pPreferred = nullptr;
+			const char *pFallback = nullptr;
+			for(unsigned i = 0; i < Assets.u.array.length; i++)
+			{
+				const json_value &Asset = *Assets.u.array.values[i];
+				if(Asset.type != json_object)
+					continue;
+				const json_value &AssetUrl = Asset["browser_download_url"];
+				if(AssetUrl.type != json_string)
+					continue;
+				const json_value &AssetName = Asset["name"];
+				if(pFallback == nullptr)
+					pFallback = AssetUrl.u.string.ptr;
+				if(AssetName.type == json_string && (str_find_nocase(AssetName.u.string.ptr, "windows") != nullptr || str_find_nocase(AssetName.u.string.ptr, ".zip") != nullptr))
+					pPreferred = AssetUrl.u.string.ptr;
+			}
+			if(pPreferred != nullptr)
+				str_copy(m_aTCEditorDownloadUrl, pPreferred);
+			else if(pFallback != nullptr)
+				str_copy(m_aTCEditorDownloadUrl, pFallback);
+		}
+
+		m_FetchedTCEditorInfo = true;
+		m_TCEditorInfoFailed = false;
+	}
+	else if(Parsed)
+	{
+		m_aTCEditorVersionStr[0] = '0';
+		m_aTCEditorVersionStr[1] = '\0';
+		m_FetchedTCEditorInfo = true;
+		m_TCEditorInfoFailed = false;
+	}
+	else
+	{
+		m_FetchedTCEditorInfo = true;
+		m_TCEditorInfoFailed = true;
 	}
 
 	json_value_free(pJson);

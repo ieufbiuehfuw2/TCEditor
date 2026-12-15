@@ -50,6 +50,7 @@
 #include <tuple>
 #include <type_traits>
 #include <unordered_map>
+#include <unordered_set>
 
 static const char *VANILLA_IMAGES[] = {
 	"bg_cloud1",
@@ -339,6 +340,108 @@ void CEditor::RemoveSounds(const std::vector<int> &vIndices)
 	m_ToolbarPreviewSound = -1;
 }
 
+// TClient: delete every group in the multiple selection as a single undo step.
+void CEditor::DeleteSelectedGroups()
+{
+	std::vector<int> vIndices = Map()->m_vSelectedGroups;
+	std::sort(vIndices.begin(), vIndices.end(), std::greater<int>());
+	vIndices.erase(std::unique(vIndices.begin(), vIndices.end()), vIndices.end());
+
+	Map()->m_EditorHistory.BeginBulk();
+	int NumDeleted = 0;
+	for(int Index : vIndices)
+	{
+		if(Index < 0 || Index >= (int)Map()->m_vpGroups.size())
+			continue;
+		Map()->m_EditorHistory.RecordAction(std::make_shared<CEditorActionGroup>(Map(), Index, true));
+		Map()->DeleteGroup(Index);
+		NumDeleted++;
+	}
+	char aDisplay[64];
+	str_format(aDisplay, sizeof(aDisplay), "Delete %d groups", NumDeleted);
+	Map()->m_EditorHistory.EndBulk(aDisplay);
+
+	Map()->m_vSelectedGroups.clear();
+	Map()->m_RangeAnchorGroup = -1;
+	Map()->m_SelectedGroup = std::clamp(Map()->m_SelectedGroup, 0, std::max(0, (int)Map()->m_vpGroups.size() - 1));
+	if(!Map()->m_vpGroups.empty())
+		Map()->SelectLayer(0, Map()->m_SelectedGroup);
+	Map()->OnModify();
+}
+
+// TClient: read the raw (non-UI) value of a group property. Pos X/Y use the
+// opposite sign in the properties UI, so callers have to negate them there.
+int CEditor::GetGroupPropRawValue(int GroupIndex, EGroupProp Prop) const
+{
+	if(GroupIndex < 0 || GroupIndex >= (int)Map()->m_vpGroups.size())
+		return 0;
+	const CLayerGroup *pGroup = Map()->m_vpGroups[GroupIndex].get();
+	switch(Prop)
+	{
+	case EGroupProp::POS_X: return pGroup->m_OffsetX;
+	case EGroupProp::POS_Y: return pGroup->m_OffsetY;
+	case EGroupProp::PARA_X: return pGroup->m_ParallaxX;
+	case EGroupProp::PARA_Y: return pGroup->m_ParallaxY;
+	case EGroupProp::USE_CLIPPING: return pGroup->m_UseClipping;
+	case EGroupProp::CLIP_X: return pGroup->m_ClipX;
+	case EGroupProp::CLIP_Y: return pGroup->m_ClipY;
+	case EGroupProp::CLIP_W: return pGroup->m_ClipW;
+	case EGroupProp::CLIP_H: return pGroup->m_ClipH;
+	default: return 0;
+	}
+}
+
+// TClient: apply one group property to every selected group. No group is
+// excluded (including the game group) and the new value is written directly,
+// so the change is visible immediately. History is optional: while a slider
+// is being dragged the caller records one undo step on release instead.
+void CEditor::ApplyGroupPropToSelection(EGroupProp Prop, int Value, bool RecordUndo)
+{
+	if(Prop == EGroupProp::NONE || Prop == EGroupProp::ORDER || Prop >= EGroupProp::NUM_PROPS)
+		return;
+
+	std::vector<int> vIndices = Map()->m_vSelectedGroups;
+	std::sort(vIndices.begin(), vIndices.end());
+	vIndices.erase(std::unique(vIndices.begin(), vIndices.end()), vIndices.end());
+
+	const bool Negate = Prop == EGroupProp::POS_X || Prop == EGroupProp::POS_Y;
+	const int RawValue = Negate ? -Value : Value;
+
+	if(RecordUndo)
+		Map()->m_EditorHistory.BeginBulk();
+
+	for(int Index : vIndices)
+	{
+		if(Index < 0 || Index >= (int)Map()->m_vpGroups.size())
+			continue;
+		std::shared_ptr<CLayerGroup> pGroup = Map()->m_vpGroups[Index];
+		int Previous = GetGroupPropRawValue(Index, Prop);
+		// write the value directly — no restrictions, applied immediately
+		switch(Prop)
+		{
+		case EGroupProp::POS_X: pGroup->m_OffsetX = RawValue; break;
+		case EGroupProp::POS_Y: pGroup->m_OffsetY = RawValue; break;
+		case EGroupProp::PARA_X: pGroup->m_ParallaxX = RawValue; break;
+		case EGroupProp::PARA_Y: pGroup->m_ParallaxY = RawValue; break;
+		case EGroupProp::USE_CLIPPING: pGroup->m_UseClipping = RawValue; break;
+		case EGroupProp::CLIP_X: pGroup->m_ClipX = RawValue; break;
+		case EGroupProp::CLIP_Y: pGroup->m_ClipY = RawValue; break;
+		case EGroupProp::CLIP_W: pGroup->m_ClipW = RawValue; break;
+		case EGroupProp::CLIP_H: pGroup->m_ClipH = RawValue; break;
+		default: continue;
+		}
+		if(RecordUndo && Previous != RawValue)
+		{
+			auto pAction = std::make_shared<CEditorActionEditGroupProp>(Map(), Index, Prop, Previous, RawValue);
+			Map()->m_EditorHistory.RecordAction(pAction);
+		}
+	}
+
+	if(RecordUndo)
+		Map()->m_EditorHistory.EndBulk("Edit selected groups");
+	Map()->OnModify();
+}
+
 bool CEditor::CallbackCustomEntities(const char *pFilename, int StorageType, void *pUser)
 {
 	CEditor *pEditor = (CEditor *)pUser;
@@ -611,6 +714,13 @@ bool CEditor::IsLayerSearchMatch(int GroupIndex, int LayerIndex) const
 	if(Sound >= 0 && Sound < (int)Map()->m_vpSounds.size() && SearchMatches(m_aLayersSearch, Map()->m_vpSounds[Sound]->m_aName))
 		return true;
 	return false;
+}
+
+bool CEditor::IsImageSearchMatch(int ImageIndex) const
+{
+	if(ImageIndex < 0 || ImageIndex >= (int)Map()->m_vpImages.size())
+		return false;
+	return SearchMatches(m_aImagesSearch, Map()->m_vpImages[ImageIndex]->m_aName);
 }
 
 // remembers which groups the user had collapsed and expands them while the
@@ -1114,12 +1224,20 @@ void CEditor::DoToolbarLayers(CUIRect ToolBar)
 		{
 			ToolbarBottom.VSplitLeft(85.0f, &Button, &ToolbarBottom);
 			static int s_BucketEButton = 0;
-			if(DoButton_Editor(&s_BucketEButton, "Bucket E", m_BucketEEnabled ? 1 : 0, &Button, BUTTONFLAG_LEFT, "[E] Configure the bounded bucket fill: the fill stops at tiles that are non-air on the selected boundary layers.") ||
-				(m_Dialog == DIALOG_NONE && CLineInput::GetActiveInput() == nullptr && Input()->KeyPress(KEY_E) && !ModPressed && !ShiftPressed))
+			if(DoButton_Editor(&s_BucketEButton, "Bucket E", m_BucketEEnabled ? 1 : 0, &Button, BUTTONFLAG_LEFT, "Configure the bounded bucket fill: the fill stops at tiles that are non-air on the selected boundary layers."))
 			{
 				static SPopupMenuId s_PopupBucketEId;
 				Ui()->DoPopupMenu(&s_PopupBucketEId, Button.x, Button.y + Button.h, 240.0f, 158.0f, this, PopupBucketE);
 			}
+			ToolbarBottom.VSplitLeft(5.0f, &Button, &ToolbarBottom);
+		}
+
+		// TClient: lasso selection tool button
+		{
+			ToolbarBottom.VSplitLeft(85.0f, &Button, &ToolbarBottom);
+			static int s_LassoButton = 0;
+			if(DoButton_Editor(&s_LassoButton, "Lasso", Map()->m_MapViewState.m_LassoActive ? 1 : 0, &Button, BUTTONFLAG_LEFT, "[E] Toggle lasso selection: hold the left mouse button and draw around an area to select it. The tool turns off after selecting."))
+				MapView()->ToggleLasso();
 			ToolbarBottom.VSplitLeft(5.0f, &Button, &ToolbarBottom);
 		}
 	}
@@ -1200,6 +1318,57 @@ static void Rotate(const CPoint *pCenter, CPoint *pPoint, float Rotation)
 	int y = pPoint->y - pCenter->y;
 	pPoint->x = (int)(x * std::cos(Rotation) - y * std::sin(Rotation) + pCenter->x);
 	pPoint->y = (int)(x * std::sin(Rotation) + y * std::cos(Rotation) + pCenter->y);
+}
+
+bool CEditor::IsQuadVisibleInView(const CQuad *pQuad, float MarginWorld) const
+{
+	CScreenRect Visible = Graphics()->GetScreen();
+	if(MarginWorld > 0.0f)
+		Visible.Expand(MarginWorld);
+
+	// Editor handles are drawn at the stored quad points (not at the animated
+	// envelope offset), so raw point bounds are the right visibility test here.
+	float MinX = fx2f(pQuad->m_aPoints[0].x);
+	float MaxX = MinX;
+	float MinY = fx2f(pQuad->m_aPoints[0].y);
+	float MaxY = MinY;
+	for(int p = 1; p < 5; p++)
+	{
+		const float X = fx2f(pQuad->m_aPoints[p].x);
+		const float Y = fx2f(pQuad->m_aPoints[p].y);
+		MinX = std::min(MinX, X);
+		MaxX = std::max(MaxX, X);
+		MinY = std::min(MinY, Y);
+		MaxY = std::max(MaxY, Y);
+	}
+
+	return !(MaxX < Visible.m_TopLeft.x || MinX > Visible.m_BottomRight.x ||
+		MaxY < Visible.m_TopLeft.y || MinY > Visible.m_BottomRight.y);
+}
+
+bool CEditor::IsSoundSourceVisibleInView(const CSoundSource *pSource, float MarginWorld) const
+{
+	CScreenRect Visible = Graphics()->GetScreen();
+	if(MarginWorld > 0.0f)
+		Visible.Expand(MarginWorld);
+
+	const float X = fx2f(pSource->m_Position.x);
+	const float Y = fx2f(pSource->m_Position.y);
+	return X >= Visible.m_TopLeft.x && X <= Visible.m_BottomRight.x &&
+		Y >= Visible.m_TopLeft.y && Y <= Visible.m_BottomRight.y;
+}
+
+bool CEditor::IsHandleLodActive() const
+{
+	if(!g_Config.m_EdMapOptimization)
+		return false;
+	const float MouseScale = MapView()->MouseWorldScale();
+	if(MouseScale <= 0.0f)
+		return false;
+	// When one 32-unit tile covers less than ~0.85 screen pixels, per-quad
+	// handles and hit testing become meaningless and very expensive.
+	// TClient: moved 1.8x further out (was 1.5 px) so degradation starts later.
+	return 32.0f / MouseScale < 0.85f;
 }
 
 void CEditor::DoSoundSource(int LayerIndex, CSoundSource *pSource, int Index)
@@ -1298,12 +1467,14 @@ void CEditor::DoSoundSource(int LayerIndex, CSoundSource *pSource, int Index)
 void CEditor::UpdateHotSoundSource(const CLayerSounds *pLayer)
 {
 	const vec2 MouseWorld = MapView()->MouseWorldPos();
+	const float MouseScale = MapView()->MouseWorldScale();
+	const float HitMargin = 32.0f * std::max(MouseScale, 1e-6f);
 
 	float MinDist = 500.0f;
 	const void *pMinSourceId = nullptr;
 
 	const auto UpdateMinimum = [&](vec2 Position, const void *pId) {
-		const float CurrDist = distance_squared(Position, MouseWorld) / (MapView()->MouseWorldScale() * MapView()->MouseWorldScale());
+		const float CurrDist = distance_squared(Position, MouseWorld) / (MouseScale * MouseScale);
 		if(CurrDist < MinDist)
 		{
 			MinDist = CurrDist;
@@ -1313,6 +1484,8 @@ void CEditor::UpdateHotSoundSource(const CLayerSounds *pLayer)
 
 	for(const CSoundSource &Source : pLayer->m_vSources)
 	{
+		if(!IsSoundSourceVisibleInView(&Source, HitMargin))
+			continue;
 		UpdateMinimum(vec2(fx2f(Source.m_Position.x), fx2f(Source.m_Position.y)), &Source);
 	}
 
@@ -2389,6 +2562,12 @@ void CEditor::DoQuadEnvelopes(const CLayerQuads *pLayerQuads)
 
 	Map()->SelectedGroup()->MapScreen();
 
+	// TClient: reduce curve sampling and skip subpixel ghost quads when zoomed
+	// far out. Envelope preview can otherwise submit thousands of lines/quads.
+	const float MouseScale = std::max(MapView()->MouseWorldScale(), 1e-6f);
+	const bool HandleLod = IsHandleLodActive();
+	const float CurveDetail = g_Config.m_EdMapOptimization ? std::clamp(1.0f / MouseScale, 0.05f, 1.0f) : 1.0f;
+
 	// Draw lines between points
 	Graphics()->TextureClear();
 	IGraphics::CLineItemBatch LineItemBatch;
@@ -2415,7 +2594,8 @@ void CEditor::DoQuadEnvelopes(const CLayerQuads *pLayerQuads)
 			int Steps;
 			if(PointStart.m_Curvetype == CURVETYPE_BEZIER)
 			{
-				Steps = std::clamp(round_to_int(TimeRange * 10.0f), 50, 150);
+				const int MinSteps = HandleLod ? 2 : 50;
+				Steps = std::clamp(round_to_int(TimeRange * 10.0f * CurveDetail), MinSteps, 150);
 			}
 			else
 			{
@@ -2446,6 +2626,13 @@ void CEditor::DoQuadEnvelopes(const CLayerQuads *pLayerQuads)
 		}
 	}
 	Graphics()->LinesBatchEnd(&LineItemBatch);
+
+	if(HandleLod)
+	{
+		// At this zoom level the ghosts and point handles are smaller than a
+		// pixel each; drawing them is pure overhead.
+		return;
+	}
 
 	// Draw quads at points
 	if(pLayerQuads->m_Image >= 0 && pLayerQuads->m_Image < (int)Map()->m_vpImages.size())
@@ -2590,12 +2777,22 @@ void CEditor::DoQuadEnvPoint(const CQuad *pQuad, CEnvelope *pEnvelope, int QuadI
 void CEditor::UpdateHotQuadPoint(const CLayerQuads *pLayer)
 {
 	const vec2 MouseWorld = MapView()->MouseWorldPos();
+	const float MouseScale = MapView()->MouseWorldScale();
+	const float HitMargin = 32.0f * std::max(MouseScale, 1e-6f);
+	const bool HandleLod = IsHandleLodActive();
+	std::unordered_set<int> SelectedQuads;
+	if(HandleLod)
+	{
+		SelectedQuads.reserve(Map()->m_vSelectedQuads.size());
+		for(int Selected : Map()->m_vSelectedQuads)
+			SelectedQuads.insert(Selected);
+	}
 
 	float MinDist = 500.0f;
 	const void *pMinPointId = nullptr;
 
 	const auto UpdateMinimum = [&](vec2 Position, const void *pId) {
-		const float CurrDist = distance_squared(Position, MouseWorld) / (MapView()->MouseWorldScale() * MapView()->MouseWorldScale());
+		const float CurrDist = distance_squared(Position, MouseWorld) / (MouseScale * MouseScale);
 		if(CurrDist < MinDist)
 		{
 			MinDist = CurrDist;
@@ -2605,19 +2802,29 @@ void CEditor::UpdateHotQuadPoint(const CLayerQuads *pLayer)
 		return false;
 	};
 
-	for(const CQuad &Quad : pLayer->m_vQuads)
+	for(size_t QuadIndex = 0; QuadIndex < pLayer->m_vQuads.size(); QuadIndex++)
 	{
-		if(m_ShowEnvelopePreview &&
+		const CQuad &Quad = pLayer->m_vQuads[QuadIndex];
+		if(HandleLod && SelectedQuads.find((int)QuadIndex) == SelectedQuads.end())
+			continue;
+
+		const bool EnvPointsShown = m_ShowEnvelopePreview &&
 			m_ActiveEnvelopePreview != EEnvelopePreview::NONE &&
 			Quad.m_PosEnv >= 0 &&
-			Quad.m_PosEnv < (int)Map()->m_vpEnvelopes.size())
+			Quad.m_PosEnv < (int)Map()->m_vpEnvelopes.size();
+		// Envelope preview points are drawn relative to the pivot and can be
+		// far outside the quad's own bounds, so keep those quads conservative.
+		if(!EnvPointsShown && !IsQuadVisibleInView(&Quad, HitMargin))
+			continue;
+
+		if(EnvPointsShown)
 		{
 			for(const auto &EnvPoint : Map()->m_vpEnvelopes[Quad.m_PosEnv]->m_vPoints)
 			{
 				const vec2 Position = vec2(fx2f(Quad.m_aPoints[4].x) + fx2f(EnvPoint.m_aValues[0]), fx2f(Quad.m_aPoints[4].y) + fx2f(EnvPoint.m_aValues[1]));
 				if(UpdateMinimum(Position, &EnvPoint) && Ui()->ActiveItem() == nullptr)
 				{
-					Map()->m_CurrentQuadIndex = &Quad - pLayer->m_vQuads.data();
+					Map()->m_CurrentQuadIndex = (int)QuadIndex;
 				}
 			}
 		}
@@ -3029,14 +3236,19 @@ void CEditor::RenderLayers(CUIRect LayersBox)
 			else if(ColorId >= 0)
 				pBgColor = &EditorTheme::GROUP_COLORS[ColorId % EditorTheme::NUM_GROUP_COLORS];
 
+			// TClient: a group is highlighted if it is the active group or part
+			// of the multiple group selection
+			const bool InGroupSelection = std::find(Map()->m_vSelectedGroups.begin(), Map()->m_vSelectedGroups.end(), g) != Map()->m_vSelectedGroups.end();
+			const bool GroupHighlighted = InGroupSelection || g == Map()->m_SelectedGroup;
+
 			bool Clicked;
 			bool Abrupted;
 			if(IsInlineRenameRow(EInlineRenameTarget::GROUP, g, -1))
 			{
 				DoInlineRename(&Slot);
 			}
-			else if(int Result = DoButton_DraggableEx(Map()->m_vpGroups[g].get(), aBuf, g == Map()->m_SelectedGroup, &Slot, &Clicked, &Abrupted,
-				   BUTTONFLAG_LEFT | BUTTONFLAG_RIGHT, "Select group. Shift+left click to cycle color. Ctrl+left click to clear the color. Double click to rename.", IGraphics::CORNER_R, 10.0f, pBgColor))
+			else if(int Result = DoButton_DraggableEx(Map()->m_vpGroups[g].get(), aBuf, GroupHighlighted, &Slot, &Clicked, &Abrupted,
+				   BUTTONFLAG_LEFT | BUTTONFLAG_RIGHT, "Select group. Ctrl+left click to add/remove from selection. Shift+left click to select range. Alt+left click to cycle color (Ctrl+Alt to clear). Double click to rename.", IGraphics::CORNER_R, 10.0f, pBgColor))
 			{
 				if(State.m_Operation == ELayerOperation::NONE)
 				{
@@ -3061,28 +3273,85 @@ void CEditor::RenderLayers(CUIRect LayersBox)
 
 				if(State.m_Operation == ELayerOperation::CLICK && Clicked)
 				{
+					// TClient: remember the selection BEFORE the click is handled.
+					// A right click must not collapse the multiple selection —
+					// otherwise the bulk menu could never be opened.
+					const bool WasBulkSelection = Map()->m_vSelectedGroups.size() > 1;
+
 					if(g != Map()->m_SelectedGroup)
 						Map()->SelectLayer(0, g);
 
-					// TClient: ctrl+click clears the group color, shift+click cycles it
-					if(Input()->ModifierIsPressed() && Map()->m_SelectedGroup == g)
+					const bool ModPressed = Input()->ModifierIsPressed();
+					const bool ShiftPressed = Input()->ShiftIsPressed();
+					const bool AltPressed = Input()->AltIsPressed();
+
+					// TClient: only a left click changes the selection. A right
+					// click only opens the context menu for the current selection.
+					if(Result != 2)
 					{
-						Map()->m_vpGroups[g]->m_ColorId = -1;
-						SaveGroupColors();
-					}
-					else if(Input()->ShiftIsPressed() && Map()->m_SelectedGroup == g)
-					{
-						// cycle the editor-only group color (tints the group header)
-						Map()->m_vpGroups[g]->m_ColorId = (Map()->m_vpGroups[g]->m_ColorId + 1) % EditorTheme::NUM_GROUP_COLORS;
-						SaveGroupColors();
+						if(AltPressed && Map()->m_SelectedGroup == g)
+						{
+							// TClient: group color moved to Alt+click so Ctrl/Shift
+							// can be used for multiple group selection
+							if(ModPressed)
+								Map()->m_vpGroups[g]->m_ColorId = -1;
+							else
+								Map()->m_vpGroups[g]->m_ColorId = (Map()->m_vpGroups[g]->m_ColorId + 1) % EditorTheme::NUM_GROUP_COLORS;
+							SaveGroupColors();
+						}
+						else if(ModPressed)
+						{
+							// TClient: ctrl+click toggles this group in the selection
+							Map()->m_RangeAnchorGroup = g;
+							auto It = std::find(Map()->m_vSelectedGroups.begin(), Map()->m_vSelectedGroups.end(), g);
+							if(It != Map()->m_vSelectedGroups.end())
+								Map()->m_vSelectedGroups.erase(It);
+							else
+								Map()->m_vSelectedGroups.push_back(g);
+						}
+						else if(ShiftPressed)
+						{
+							// TClient: shift+click selects the range from the anchor
+							if(Map()->m_RangeAnchorGroup < 0 || Map()->m_RangeAnchorGroup >= (int)Map()->m_vpGroups.size())
+							{
+								Map()->m_RangeAnchorGroup = g;
+								if(!InGroupSelection)
+									Map()->m_vSelectedGroups.push_back(g);
+							}
+							else
+							{
+								const int From = std::min(Map()->m_RangeAnchorGroup, g);
+								const int To = std::max(Map()->m_RangeAnchorGroup, g);
+								for(int k = From; k <= To; k++)
+								{
+									if(std::find(Map()->m_vSelectedGroups.begin(), Map()->m_vSelectedGroups.end(), k) == Map()->m_vSelectedGroups.end())
+										Map()->m_vSelectedGroups.push_back(k);
+								}
+								Map()->m_RangeAnchorGroup = g;
+							}
+						}
+						else
+						{
+							// plain click selects only this group
+							Map()->m_vSelectedGroups.assign(1, g);
+							Map()->m_RangeAnchorGroup = g;
+						}
 					}
 
 					if(Result == 2)
 					{
-						Ui()->DoPopupMenu(&State.m_PopupGroupId, Ui()->MouseX(), Ui()->MouseY(), 145, 273, this, PopupGroup);
+						if(WasBulkSelection)
+						{
+							// TClient: bulk operations for the whole selection
+							Ui()->DoPopupMenu(&State.m_PopupGroupId, Ui()->MouseX(), Ui()->MouseY(), 175, 220, this, PopupGroupBulk);
+						}
+						else
+						{
+							Ui()->DoPopupMenu(&State.m_PopupGroupId, Ui()->MouseX(), Ui()->MouseY(), 145, 273, this, PopupGroup);
+						}
 					}
 
-					if(Result == 1 && !Input()->ShiftIsPressed() && !Input()->ModifierIsPressed() && Ui()->DoDoubleClickLogic(Map()->m_vpGroups[g].get()))
+					if(Result == 1 && !AltPressed && !ShiftPressed && !ModPressed && Ui()->DoDoubleClickLogic(Map()->m_vpGroups[g].get()))
 						StartInlineRename(EInlineRenameTarget::GROUP, g, -1);
 
 					SetOperation(ELayerOperation::NONE);
@@ -3779,6 +4048,17 @@ void CEditor::RenderImagesList(CUIRect ToolBox)
 {
 	const float RowHeight = 12.0f;
 
+	// TClient: search field at the top of the images management panel; only
+	// images whose name contains the text are shown (case insensitive)
+	{
+		CUIRect SearchBox;
+		ToolBox.HSplitTop(16.0f, &SearchBox, &ToolBox);
+		ToolBox.HSplitTop(2.0f, nullptr, &ToolBox);
+		static CLineInput s_ImagesSearchInput;
+		s_ImagesSearchInput.SetBuffer(m_aImagesSearch, sizeof(m_aImagesSearch));
+		DoEditBox(&s_ImagesSearchInput, &SearchBox, 10.0f, IGraphics::CORNER_ALL, "Search images by name.");
+	}
+
 	CScrollRegion &ScrollRegion = Map()->m_EditorUiElements.m_ImagesScrollRegion;
 	CScrollRegionParams ScrollParams;
 	ScrollParams.m_ScrollbarThickness = 10.0f;
@@ -3821,6 +4101,9 @@ void CEditor::RenderImagesList(CUIRect ToolBox)
 			{
 				continue;
 			}
+			// TClient: image management search — hide non-matching images
+			if(m_aImagesSearch[0] != '\0' && !IsImageSearchMatch(i))
+				continue;
 
 			ToolBox.HSplitTop(RowHeight + 2.0f, &Slot, &ToolBox);
 			const bool InSelection = std::find(Map()->m_vSelectedImages.begin(), Map()->m_vSelectedImages.end(), i) != Map()->m_vSelectedImages.end();
@@ -3828,6 +4111,10 @@ void CEditor::RenderImagesList(CUIRect ToolBox)
 			if(!ScrollRegion.AddRect(Slot, Selected && ScrollToSelection))
 				continue;
 			Slot.HSplitTop(RowHeight, &Slot, nullptr);
+
+			// TClient: highlight images matched by the search field
+			if(IsImageSearchMatch(i))
+				DrawSearchGlow(&Slot);
 
 			const bool ImageUsed = std::any_of(Map()->m_vpGroups.cbegin(), Map()->m_vpGroups.cend(), [i](const auto &pGroup) {
 				return std::any_of(pGroup->m_vpLayers.cbegin(), pGroup->m_vpLayers.cend(), [i](const auto &pLayer) {
@@ -4619,7 +4906,7 @@ void CEditor::RenderMenubar(CUIRect MenuBar)
 	if(DoButton_Ex(&s_SettingsButton, "Settings", 0, &SettingsButton, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_T, EditorFontSizes::MENU, TEXTALIGN_ML))
 	{
 		static SPopupMenuId s_PopupMenuSettingsId;
-		Ui()->DoPopupMenu(&s_PopupMenuSettingsId, SettingsButton.x, SettingsButton.y + SettingsButton.h - 1.0f, 280.0f, 148.0f, this, PopupMenuSettings, PopupProperties);
+		Ui()->DoPopupMenu(&s_PopupMenuSettingsId, SettingsButton.x, SettingsButton.y + SettingsButton.h - 1.0f, 280.0f, 176.0f, this, PopupMenuSettings, PopupProperties);
 	}
 
 	// TClient: visual automapper builder
@@ -4640,6 +4927,17 @@ void CEditor::RenderMenubar(CUIRect MenuBar)
 	if(DoButton_Ex(&s_TilesetsButton, "Tilesets", 0, &TilesetsButton, BUTTONFLAG_LEFT, "Browse community mapres on teedata.net and add them to the map.", IGraphics::CORNER_T, EditorFontSizes::MENU, TEXTALIGN_ML))
 	{
 		OpenTilesetsBrowser();
+	}
+
+	// TClient: toggle between the TClient dark interface and the standard editor interface
+	MenuBar.VSplitLeft(5.0f, nullptr, &MenuBar);
+	CUIRect InterfaceButton;
+	static int s_InterfaceButton = 0;
+	MenuBar.VSplitLeft(52.0f, &InterfaceButton, &MenuBar);
+	const char *pInterfaceLabel = EditorTheme::ClassicUi() ? "Light" : "Dark";
+	if(DoButton_Ex(&s_InterfaceButton, pInterfaceLabel, 0, &InterfaceButton, BUTTONFLAG_LEFT, "Switch between the dark and light editor interface.", IGraphics::CORNER_T, EditorFontSizes::MENU, TEXTALIGN_MC))
+	{
+		g_Config.m_EdClassicUi = g_Config.m_EdClassicUi ? 0 : 1;
 	}
 
 	CUIRect Info, Help, Close;
@@ -4735,7 +5033,7 @@ void CEditor::Render()
 	str_copy(m_aTooltip, "");
 
 	// render checker
-	RenderBackground(View, m_CheckerTexture, 32.0f, EditorTheme::CHECKER_BRIGHTNESS);
+	RenderBackground(View, m_CheckerTexture, 32.0f, EditorTheme::CheckerBrightness());
 
 	UpdateBrushPicker();
 
@@ -4796,18 +5094,37 @@ void CEditor::Render()
 
 	if(m_GuiActive)
 	{
-		MenuBar.Draw(EditorTheme::MENUBAR_COLOR, IGraphics::CORNER_NONE, 0.0f);
-		MenuBar.Margin(2.0f, &MenuBar);
+		if(EditorTheme::ClassicUi())
+		{
+			// TClient: standard DDNet/Rushie interface style
+			RenderBackground(MenuBar, IGraphics::CTextureHandle(), 80.0f, 0.0f);
+			MenuBar.Margin(2.0f, &MenuBar);
 
-		ToolBox.Draw(EditorTheme::PANEL_COLOR, IGraphics::CORNER_NONE, 0.0f);
-		ToolBox.Margin(2.0f, &ToolBox);
+			RenderBackground(ToolBox, g_pData->m_aImages[IMAGE_BACKGROUND_NOISE].m_Id, 80.0f, 0.26f);
+			ToolBox.Margin(2.0f, &ToolBox);
 
-		ToolBar.Draw(EditorTheme::PANEL_COLOR, IGraphics::CORNER_NONE, 0.0f);
-		ToolBar.Margin(2.0f, &ToolBar);
-		ToolBar.VSplitLeft(m_ToolBoxWidth, &ModeBar, &ToolBar);
+			RenderBackground(ToolBar, g_pData->m_aImages[IMAGE_BACKGROUND_NOISE].m_Id, 80.0f, 0.26f);
+			ToolBar.Margin(2.0f, &ToolBar);
+			ToolBar.VSplitLeft(m_ToolBoxWidth, &ModeBar, &ToolBar);
 
-		StatusBar.Draw(EditorTheme::PANEL_COLOR, IGraphics::CORNER_NONE, 0.0f);
-		StatusBar.Margin(2.0f, &StatusBar);
+			RenderBackground(StatusBar, g_pData->m_aImages[IMAGE_BACKGROUND_NOISE].m_Id, 80.0f, 0.26f);
+			StatusBar.Margin(2.0f, &StatusBar);
+		}
+		else
+		{
+			MenuBar.Draw(EditorTheme::MENUBAR_COLOR, IGraphics::CORNER_NONE, 0.0f);
+			MenuBar.Margin(2.0f, &MenuBar);
+
+			ToolBox.Draw(EditorTheme::PANEL_COLOR, IGraphics::CORNER_NONE, 0.0f);
+			ToolBox.Margin(2.0f, &ToolBox);
+
+			ToolBar.Draw(EditorTheme::PANEL_COLOR, IGraphics::CORNER_NONE, 0.0f);
+			ToolBar.Margin(2.0f, &ToolBar);
+			ToolBar.VSplitLeft(m_ToolBoxWidth, &ModeBar, &ToolBar);
+
+			StatusBar.Draw(EditorTheme::PANEL_COLOR, IGraphics::CORNER_NONE, 0.0f);
+			StatusBar.Margin(2.0f, &StatusBar);
+		}
 	}
 
 	// do the toolbar
@@ -4908,7 +5225,10 @@ void CEditor::Render()
 		{
 			if(m_ActiveExtraEditor != EXTRAEDITOR_NONE)
 			{
-				ExtraEditor.Draw(EditorTheme::PANEL_COLOR, IGraphics::CORNER_NONE, 0.0f);
+				if(EditorTheme::ClassicUi())
+					RenderBackground(ExtraEditor, g_pData->m_aImages[IMAGE_BACKGROUND_NOISE].m_Id, 80.0f, 0.26f);
+				else
+					ExtraEditor.Draw(EditorTheme::PANEL_COLOR, IGraphics::CORNER_NONE, 0.0f);
 				ExtraEditor.HMargin(2.0f, &ExtraEditor);
 				ExtraEditor.VSplitRight(2.0f, &ExtraEditor, nullptr);
 			}

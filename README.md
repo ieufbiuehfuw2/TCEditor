@@ -1,4 +1,6 @@
 ------------------------------------
+**TCEditor v1.2** — [Download the latest release](https://github.com/ieufbiuehfuw2/TCEditor/releases)
+------------------------------------
 So basically this is the standard TClient, upon which I have built an enhanced version of the editor. The editor's features are presented below, followed by the original TClient README.md file. I do not claim credit for any of TClient's existing features; I have simply improved the editor to better suit the needs of mappers.
 ------------------------------------
 What's inside of enhanced editor:
@@ -17,6 +19,9 @@ What's inside of enhanced editor:
 * Download the tilesets/quads right from teedata inside of your map. No browser needed, only editor.
 * Last map you worked on will be remembered and opened after you close/restart client. The same position you looked on will be restored.
 * Envelope presets
+* Lasso selection tool: press E or use the "Lasso" editor button to select tiles, quads or sounds with a freehand polygon; the tool turns itself off after a selection.
+* Map optimization: improved performance when zoomed far out (zoom limit raised to 10000), can be toggled in Settings → "Map optimization".
+* Start menu version display and automatic update check against the latest GitHub release, with a download button.
 ------------------------------------
 All the code was written by AI. I can't code, I can only make maps and store ideas inside of my brain.
 If you will have any issues feel free to write me in discord @wee.tw

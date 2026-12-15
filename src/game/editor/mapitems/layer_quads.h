@@ -15,7 +15,7 @@ public:
 	int SwapQuads(int Index0, int Index1);
 
 	void BrushSelecting(CUIRect Rect) override;
-	int BrushGrab(CLayerGroup *pBrush, CUIRect Rect) override;
+	int BrushGrab(CLayerGroup *pBrush, CUIRect Rect, const std::vector<vec2> *pPolygon = nullptr) override;
 	void BrushPlace(CLayer *pBrush, vec2 WorldPos) override;
 	void BrushFlipX() override;
 	void BrushFlipY() override;
@@ -30,6 +30,7 @@ public:
 	void ModifyEnvelopeIndex(const FIndexModifyFunction &IndexModifyFunction) override;
 
 	void GetSize(float *pWidth, float *pHeight) override;
+	bool IsVisibleInRect(const CScreenRect &ScreenRect) const override;
 	std::shared_ptr<CLayer> Duplicate() const override;
 	const char *TypeName() const override;
 

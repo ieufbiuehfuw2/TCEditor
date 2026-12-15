@@ -3,6 +3,7 @@
 
 #include <iterator>
 
+#include <engine/shared/config.h>
 #include <game/client/ui_listbox.h>
 
 struct SEditBoxDropdownContext
@@ -65,6 +66,13 @@ namespace EditorTheme
 		ColorRGBA(0.204f, 0.369f, 0.937f, 1.0f), // blue
 	};
 	inline constexpr int NUM_GROUP_COLORS = (int)std::size(GROUP_COLORS);
+
+	// The standard (DDNet/Rushie) interface style is toggled at runtime and saved in the config
+	inline bool ClassicUi() { return g_Config.m_EdClassicUi != 0; }
+	inline float ButtonRounding() { return ClassicUi() ? 3.0f : BUTTON_ROUNDING; }
+	inline ColorRGBA AccentColor() { return ClassicUi() ? ColorRGBA(1.0f, 0.0f, 0.0f, 1.0f) : ACCENT; }
+	inline ColorRGBA AccentHotColor() { return ClassicUi() ? ColorRGBA(1.0f, 0.0f, 0.0f, 1.0f) : ACCENT_HOT; }
+	inline float CheckerBrightness() { return ClassicUi() ? 1.0f : CHECKER_BRIGHTNESS; }
 }
 
 // Edit box background function matching the dark editor theme
@@ -73,6 +81,15 @@ class CEditorEditBoxColorFunction : public IButtonColorFunction
 public:
 	ColorRGBA GetColor(bool Active, bool Hovered) const override
 	{
+		if(EditorTheme::ClassicUi())
+		{
+			// standard CUi::ms_LightButtonColorFunction
+			if(Active)
+				return ColorRGBA(1.0f, 1.0f, 1.0f, 0.4f);
+			if(Hovered)
+				return ColorRGBA(1.0f, 1.0f, 1.0f, 0.6f);
+			return ColorRGBA(1.0f, 1.0f, 1.0f, 0.5f);
+		}
 		if(Active)
 			return ColorRGBA(1.0f, 1.0f, 1.0f, 0.10f);
 		if(Hovered)

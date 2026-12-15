@@ -6,7 +6,9 @@
 
 #include <game/editor/editor.h>
 #include <game/editor/editor_actions.h>
+#include <engine/shared/config.h>
 
+#include <algorithm>
 #include <limits>
 
 CLayerQuads::CLayerQuads(CEditorMap *pMap) :
@@ -25,6 +27,39 @@ CLayerQuads::CLayerQuads(const CLayerQuads &Other) :
 
 CLayerQuads::~CLayerQuads() = default;
 
+bool CLayerQuads::IsVisibleInRect(const CScreenRect &ScreenRect) const
+{
+	if(m_vQuads.empty())
+		return false;
+
+	// TClient: position envelopes can move quads arbitrarily far from their
+	// stored points, so leave those layers to the per-quad culling in
+	// ForceRenderQuads(). Static quads can be rejected cheaply here.
+	for(const auto &Quad : m_vQuads)
+	{
+		if(Quad.m_PosEnv >= 0)
+			return true;
+	}
+
+	float MinX = std::numeric_limits<float>::max();
+	float MinY = std::numeric_limits<float>::max();
+	float MaxX = std::numeric_limits<float>::lowest();
+	float MaxY = std::numeric_limits<float>::lowest();
+	for(const auto &Quad : m_vQuads)
+	{
+		for(const auto &Point : Quad.m_aPoints)
+		{
+			const float X = fx2f(Point.x);
+			const float Y = fx2f(Point.y);
+			MinX = std::min(MinX, X);
+			MinY = std::min(MinY, Y);
+			MaxX = std::max(MaxX, X);
+			MaxY = std::max(MaxY, Y);
+		}
+	}
+	return ScreenRectsOverlap(ScreenRect, CScreenRect(MinX, MinY, MaxX - MinX, MaxY - MinY));
+}
+
 void CLayerQuads::Render(const CEditorMap *pRenderMap)
 {
 	if(m_Image >= 0 && (size_t)m_Image < pRenderMap->m_vpImages.size())
@@ -36,10 +71,11 @@ void CLayerQuads::Render(const CEditorMap *pRenderMap)
 		Graphics()->TextureClear();
 	}
 
-	Graphics()->BlendNone();
-	Editor()->RenderMap()->ForceRenderQuads(m_vQuads.data(), m_vQuads.size(), LAYERRENDERFLAG_OPAQUE, &pRenderMap->m_EnvelopeEvaluator);
+	// TClient: the quad renderer currently treats every quad as transparent,
+	// so the old two passes only evaluated all envelopes twice without drawing
+	// anything in the opaque pass. Draw once with both flags instead.
 	Graphics()->BlendNormal();
-	Editor()->RenderMap()->ForceRenderQuads(m_vQuads.data(), m_vQuads.size(), LAYERRENDERFLAG_TRANSPARENT, &pRenderMap->m_EnvelopeEvaluator);
+	Editor()->RenderMap()->ForceRenderQuads(m_vQuads.data(), m_vQuads.size(), LAYERRENDERFLAG_OPAQUE | LAYERRENDERFLAG_TRANSPARENT, &pRenderMap->m_EnvelopeEvaluator, 1.0f, g_Config.m_EdMapOptimization);
 }
 
 CQuad *CLayerQuads::NewQuad(int x, int y, int Width, int Height)
@@ -90,7 +126,7 @@ void CLayerQuads::BrushSelecting(CUIRect Rect)
 	Rect.DrawOutline(ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f));
 }
 
-int CLayerQuads::BrushGrab(CLayerGroup *pBrush, CUIRect Rect)
+int CLayerQuads::BrushGrab(CLayerGroup *pBrush, CUIRect Rect, const std::vector<vec2> *pPolygon)
 {
 	// create new layers
 	std::shared_ptr<CLayerQuads> pGrabbed = std::make_shared<CLayerQuads>(pBrush->Map());
@@ -102,7 +138,18 @@ int CLayerQuads::BrushGrab(CLayerGroup *pBrush, CUIRect Rect)
 		float PointX = fx2f(Quad.m_aPoints[4].x);
 		float PointY = fx2f(Quad.m_aPoints[4].y);
 
-		if(PointX > Rect.x && PointX < Rect.x + Rect.w && PointY > Rect.y && PointY < Rect.y + Rect.h)
+		bool Inside;
+		if(pPolygon)
+		{
+			Inside = PointX >= Rect.x && PointX <= Rect.x + Rect.w && PointY >= Rect.y && PointY <= Rect.y + Rect.h &&
+				EditorPolygon::PointInPolygon(*pPolygon, vec2(PointX, PointY));
+		}
+		else
+		{
+			Inside = PointX > Rect.x && PointX < Rect.x + Rect.w && PointY > Rect.y && PointY < Rect.y + Rect.h;
+		}
+
+		if(Inside)
 		{
 			CQuad NewQuad = Quad;
 			for(auto &Point : NewQuad.m_aPoints)

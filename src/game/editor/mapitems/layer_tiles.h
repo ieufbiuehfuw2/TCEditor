@@ -132,8 +132,8 @@ public:
 
 	[[nodiscard]] virtual bool IsEmpty() const;
 	void BrushSelecting(CUIRect Rect) override;
-	int BrushGrab(CLayerGroup *pBrush, CUIRect Rect) override;
-	void FillSelection(bool Empty, CLayer *pBrush, CUIRect Rect) override;
+	int BrushGrab(CLayerGroup *pBrush, CUIRect Rect, const std::vector<vec2> *pPolygon = nullptr) override;
+	void FillSelection(bool Empty, CLayer *pBrush, CUIRect Rect, const std::vector<vec2> *pPolygon = nullptr) override;
 	void FillGameTiles(EGameTileOp Fill);
 	bool CanFillGameTiles() const;
 	void BrushDraw(CLayer *pBrush, vec2 WorldPos) override;
@@ -175,6 +175,12 @@ public:
 		*pHeight = m_Height * 32.0f;
 	}
 
+	bool IsVisibleInRect(const CScreenRect &ScreenRect) const override
+	{
+		const CScreenRect LayerRect(0.0f, 0.0f, m_Width * 32.0f, m_Height * 32.0f);
+		return ScreenRectsOverlap(ScreenRect, LayerRect);
+	}
+
 	void FlagModified(int x, int y, int w, int h);
 
 	bool m_HasGame;
@@ -202,6 +208,10 @@ public:
 	char m_aFilename[IO_MAX_PATH_LENGTH];
 	bool m_KnownTextModeLayer = false;
 	bool m_RenderOverlays = true;
+	// TClient: brush grabbed with the lasso tool. Only the non-air tiles that
+	// were inside the lasso polygon are stamped, the surrounding empty cells
+	// of the bounding box are skipped so they do not erase existing tiles.
+	bool m_LassoBrush = false;
 
 	EditorTileStateChangeHistory<STileStateChange> m_TilesHistory;
 	virtual void ClearHistory() { m_TilesHistory.clear(); }

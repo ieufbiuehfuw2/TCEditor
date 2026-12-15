@@ -25,6 +25,9 @@ extern const char *GIT_SHORTREV_HASH;
 #define TCLIENT_VERSION "10.9.0"
 #endif
 
+// TCEditor fork
+#define TCEDITOR_VERSION "1.2"
+
 // custom
 #define CLIENT_NAME "TClient"
 #define CLIENT_RELEASE_VERSION TCLIENT_VERSION

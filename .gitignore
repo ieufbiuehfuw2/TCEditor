@@ -160,3 +160,8 @@ tags
 
 # TClient
 !steam_api.dll
+
+# TCEditor local build logs and archives
+.log.zip
+buildcheck.txt
+buildlog*.txt

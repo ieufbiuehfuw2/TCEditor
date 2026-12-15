@@ -35,7 +35,7 @@ public:
 	void BrushFlipX() override;
 	void BrushFlipY() override;
 	void BrushRotate(float Amount) override;
-	void FillSelection(bool Empty, CLayer *pBrush, CUIRect Rect) override;
+	void FillSelection(bool Empty, CLayer *pBrush, CUIRect Rect, const std::vector<vec2> *pPolygon = nullptr) override;
 
 	EditorTileStateChangeHistory<SSpeedupTileStateChange> m_History;
 	void ClearHistory() override

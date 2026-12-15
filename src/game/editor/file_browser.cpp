@@ -856,7 +856,9 @@ int CFileBrowser::DirectoryListingCallback(const CFsFileInfo *pInfo, int IsDir, 
 	}
 	else
 	{
-		if(!str_endswith(pInfo->m_pName, FILETYPE_EXTENSIONS[(int)pFileBrowser->m_FileType]))
+		// TClient: also show .gif files when adding images
+		const bool GifImage = pFileBrowser->m_FileType == CFileBrowser::EFileType::IMAGE && str_endswith(pInfo->m_pName, ".gif");
+		if(!str_endswith(pInfo->m_pName, FILETYPE_EXTENSIONS[(int)pFileBrowser->m_FileType]) && !GifImage)
 		{
 			return 0;
 		}

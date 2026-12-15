@@ -369,13 +369,41 @@ static void Rotate(const CPoint *pCenter, CPoint *pPoint, float Rotation)
 	pPoint->y = (int)(x * std::sin(Rotation) + y * std::cos(Rotation) + pCenter->y);
 }
 
-void CRenderMap::ForceRenderQuads(CQuad *pQuads, int NumQuads, int RenderFlags, const IEnvelopeEval *pEnvEval, float Alpha)
+void CRenderMap::ForceRenderQuads(CQuad *pQuads, int NumQuads, int RenderFlags, const IEnvelopeEval *pEnvEval, float Alpha, bool EditorLod)
 {
 	Graphics()->TrianglesBegin();
 	float Conv = 1 / 255.0f;
+
+	// TClient: tile layers are already culled to the visible screen rect in
+	// RenderTilemap(), but quads were not. On maps with many quads this sent
+	// every quad (and evaluated every envelope) on every frame, even when the
+	// camera showed only a small part of the map.
+	CScreenRect Visible = Graphics()->GetScreen();
+	const float WorldUnitsPerPixel = Visible.Width() / std::max(1, Graphics()->ScreenWidth());
+	Visible.Expand(WorldUnitsPerPixel * 2.0f);
+
 	for(int i = 0; i < NumQuads; i++)
 	{
 		CQuad *pQuad = &pQuads[i];
+
+		// Position envelopes can move or rotate a quad, so only cull quads
+		// that are guaranteed to be static. This stays conservative: nothing
+		// that could enter the view is skipped.
+		// In the editor, also skip quads that are smaller than a pixel on
+		// screen when zoomed far out (they cannot be discerned visually).
+		if(pQuad->m_PosEnv < 0 || EditorLod)
+		{
+			const float MinX = std::min({fx2f(pQuad->m_aPoints[0].x), fx2f(pQuad->m_aPoints[1].x), fx2f(pQuad->m_aPoints[2].x), fx2f(pQuad->m_aPoints[3].x)});
+			const float MaxX = std::max({fx2f(pQuad->m_aPoints[0].x), fx2f(pQuad->m_aPoints[1].x), fx2f(pQuad->m_aPoints[2].x), fx2f(pQuad->m_aPoints[3].x)});
+			const float MinY = std::min({fx2f(pQuad->m_aPoints[0].y), fx2f(pQuad->m_aPoints[1].y), fx2f(pQuad->m_aPoints[2].y), fx2f(pQuad->m_aPoints[3].y)});
+			const float MaxY = std::max({fx2f(pQuad->m_aPoints[0].y), fx2f(pQuad->m_aPoints[1].y), fx2f(pQuad->m_aPoints[2].y), fx2f(pQuad->m_aPoints[3].y)});
+			if(pQuad->m_PosEnv < 0 &&
+				(MaxX < Visible.m_TopLeft.x || MinX > Visible.m_BottomRight.x || MaxY < Visible.m_TopLeft.y || MinY > Visible.m_BottomRight.y))
+				continue;
+			// TClient: subpixel quad culling threshold moved 1.8x further out.
+			if(EditorLod && std::max(MaxX - MinX, MaxY - MinY) / std::max(WorldUnitsPerPixel, 1e-6f) < 0.42f)
+				continue;
+		}
 
 		ColorRGBA Color = ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f);
 		pEnvEval->EnvelopeEval(pQuad->m_ColorEnvOffset, pQuad->m_ColorEnv, Color, 4);
@@ -400,7 +428,8 @@ void CRenderMap::ForceRenderQuads(CQuad *pQuads, int NumQuads, int RenderFlags, 
 			fx2f(pQuad->m_aTexcoords[3].x), fx2f(pQuad->m_aTexcoords[3].y));
 
 		ColorRGBA Position = ColorRGBA(0.0f, 0.0f, 0.0f, 0.0f);
-		pEnvEval->EnvelopeEval(pQuad->m_PosEnvOffset, pQuad->m_PosEnv, Position, 3);
+		if(pQuad->m_PosEnv >= 0)
+			pEnvEval->EnvelopeEval(pQuad->m_PosEnvOffset, pQuad->m_PosEnv, Position, 3);
 		const vec2 Offset = vec2(Position.r, Position.g);
 		const float Rotation = Position.b / 180.0f * pi;
 
@@ -591,7 +620,7 @@ void CRenderMap::RenderTile(int x, int y, unsigned char Index, float Scale, Colo
 	Graphics()->MapScreen(ScreenRect);
 }
 
-void CRenderMap::RenderTilemap(CTile *pTiles, int w, int h, float Scale, ColorRGBA Color, int RenderFlags)
+void CRenderMap::RenderTilemap(CTile *pTiles, int w, int h, float Scale, ColorRGBA Color, int RenderFlags, bool EditorLod)
 {
 	CScreenRect ScreenRect = Graphics()->GetScreen();
 
@@ -599,6 +628,15 @@ void CRenderMap::RenderTilemap(CTile *pTiles, int w, int h, float Scale, ColorRG
 	float TilePixelSize = 1024 / 32.0f;
 	float FinalTileSize = Scale / ScreenRect.Width() * Graphics()->ScreenWidth();
 	float FinalTilesetScale = FinalTileSize / TilePixelSize;
+
+	// TClient: editor-only LOD. Once a tile is smaller than a few pixels there
+	// is no visual benefit in submitting one quad per tile. Sample a coarser
+	// grid and draw each sampled tile as one larger quad instead.
+	// TClient: the threshold is moved 1.8x further out so degradation starts
+	// later (tiles smaller than ~2.2 px instead of 4 px).
+	int TileStep = 1;
+	if(EditorLod && FinalTileSize > 0.0f && FinalTileSize < 2.2f)
+		TileStep = std::clamp((int)std::ceil(2.2f / FinalTileSize), 1, 32);
 
 	if(Graphics()->HasTextureArraysSupport())
 		Graphics()->QuadsTex3DBegin();
@@ -626,119 +664,176 @@ void CRenderMap::RenderTilemap(CTile *pTiles, int w, int h, float Scale, ColorRG
 	float Frac = (1.25f / TexSize) * (1 / FinalTilesetScale);
 	float Nudge = (0.5f / TexSize) * (1 / FinalTilesetScale);
 
-	for(int y = StartY; y < EndY; y++)
+	if(w <= 0 || h <= 0)
 	{
-		for(int x = StartX; x < EndX; x++)
+		if(Graphics()->HasTextureArraysSupport())
+			Graphics()->QuadsTex3DEnd();
+		else
+			Graphics()->QuadsEnd();
+		Graphics()->MapScreen(ScreenRect);
+		return;
+	}
+
+	const auto TileRenders = [&](unsigned char Index, unsigned char Flags) {
+		if(!Index)
+			return false;
+		if(ColorOpaque && (Flags & TILEFLAG_OPAQUE))
+			return (RenderFlags & LAYERRENDERFLAG_OPAQUE) != 0;
+		return (RenderFlags & LAYERRENDERFLAG_TRANSPARENT) != 0;
+	};
+
+	const auto DrawTileQuad = [&](int x, int y, int CellsW, int CellsH, unsigned char Index, unsigned char Flags) {
+		int tx = Index % 16;
+		int ty = Index / 16;
+		int Px0 = tx * (1024 / 16);
+		int Py0 = ty * (1024 / 16);
+		int Px1 = Px0 + (1024 / 16) - 1;
+		int Py1 = Py0 + (1024 / 16) - 1;
+
+		float x0 = Nudge + Px0 / TexSize + Frac;
+		float y0 = Nudge + Py0 / TexSize + Frac;
+		float x1 = Nudge + Px1 / TexSize - Frac;
+		float y1 = Nudge + Py0 / TexSize + Frac;
+		float x2 = Nudge + Px1 / TexSize - Frac;
+		float y2 = Nudge + Py1 / TexSize - Frac;
+		float x3 = Nudge + Px0 / TexSize + Frac;
+		float y3 = Nudge + Py1 / TexSize - Frac;
+
+		if(Graphics()->HasTextureArraysSupport())
 		{
-			int mx = x;
-			int my = y;
+			x0 = 0;
+			y0 = 0;
+			x1 = x0 + 1;
+			y1 = y0;
+			x2 = x0 + 1;
+			y2 = y0 + 1;
+			x3 = x0;
+			y3 = y0 + 1;
+		}
 
-			if(ExtendTiles)
+		if(Flags & TILEFLAG_XFLIP)
+		{
+			x0 = x2;
+			x1 = x3;
+			x2 = x3;
+			x3 = x0;
+		}
+
+		if(Flags & TILEFLAG_YFLIP)
+		{
+			y0 = y3;
+			y2 = y1;
+			y3 = y1;
+			y1 = y0;
+		}
+
+		if(Flags & TILEFLAG_ROTATE)
+		{
+			float Tmp = x0;
+			x0 = x3;
+			x3 = x2;
+			x2 = x1;
+			x1 = Tmp;
+			Tmp = y0;
+			y0 = y3;
+			y3 = y2;
+			y2 = y1;
+			y1 = Tmp;
+		}
+
+		if(Graphics()->HasTextureArraysSupport())
+		{
+			Graphics()->QuadsSetSubsetFree(x0, y0, x1, y1, x2, y2, x3, y3, Index);
+			IGraphics::CQuadItem QuadItem(x * Scale, y * Scale, CellsW * Scale, CellsH * Scale);
+			Graphics()->QuadsTex3DDrawTL(&QuadItem, 1);
+		}
+		else
+		{
+			Graphics()->QuadsSetSubsetFree(x0, y0, x1, y1, x2, y2, x3, y3);
+			IGraphics::CQuadItem QuadItem(x * Scale, y * Scale, CellsW * Scale, CellsH * Scale);
+			Graphics()->QuadsDrawTL(&QuadItem, 1);
+		}
+	};
+
+	if(TileStep <= 1)
+	{
+		for(int y = StartY; y < EndY; y++)
+		{
+			for(int x = StartX; x < EndX; x++)
 			{
-				if(mx < 0)
-					mx = 0;
-				if(mx >= w)
-					mx = w - 1;
-				if(my < 0)
-					my = 0;
-				if(my >= h)
-					my = h - 1;
-			}
+				int mx = x;
+				int my = y;
 
-			int c = mx + my * w;
+				if(ExtendTiles)
+				{
+					if(mx < 0)
+						mx = 0;
+					if(mx >= w)
+						mx = w - 1;
+					if(my < 0)
+						my = 0;
+					if(my >= h)
+						my = h - 1;
+				}
 
-			unsigned char Index = pTiles[c].m_Index;
-			if(Index)
-			{
+				int c = mx + my * w;
+
+				unsigned char Index = pTiles[c].m_Index;
 				unsigned char Flags = pTiles[c].m_Flags;
-
-				bool Render = false;
-				if(ColorOpaque && Flags & TILEFLAG_OPAQUE)
-				{
-					if(RenderFlags & LAYERRENDERFLAG_OPAQUE)
-						Render = true;
-				}
-				else
-				{
-					if(RenderFlags & LAYERRENDERFLAG_TRANSPARENT)
-						Render = true;
-				}
-
-				if(Render)
-				{
-					int tx = Index % 16;
-					int ty = Index / 16;
-					int Px0 = tx * (1024 / 16);
-					int Py0 = ty * (1024 / 16);
-					int Px1 = Px0 + (1024 / 16) - 1;
-					int Py1 = Py0 + (1024 / 16) - 1;
-
-					float x0 = Nudge + Px0 / TexSize + Frac;
-					float y0 = Nudge + Py0 / TexSize + Frac;
-					float x1 = Nudge + Px1 / TexSize - Frac;
-					float y1 = Nudge + Py0 / TexSize + Frac;
-					float x2 = Nudge + Px1 / TexSize - Frac;
-					float y2 = Nudge + Py1 / TexSize - Frac;
-					float x3 = Nudge + Px0 / TexSize + Frac;
-					float y3 = Nudge + Py1 / TexSize - Frac;
-
-					if(Graphics()->HasTextureArraysSupport())
-					{
-						x0 = 0;
-						y0 = 0;
-						x1 = x0 + 1;
-						y1 = y0;
-						x2 = x0 + 1;
-						y2 = y0 + 1;
-						x3 = x0;
-						y3 = y0 + 1;
-					}
-
-					if(Flags & TILEFLAG_XFLIP)
-					{
-						x0 = x2;
-						x1 = x3;
-						x2 = x3;
-						x3 = x0;
-					}
-
-					if(Flags & TILEFLAG_YFLIP)
-					{
-						y0 = y3;
-						y2 = y1;
-						y3 = y1;
-						y1 = y0;
-					}
-
-					if(Flags & TILEFLAG_ROTATE)
-					{
-						float Tmp = x0;
-						x0 = x3;
-						x3 = x2;
-						x2 = x1;
-						x1 = Tmp;
-						Tmp = y0;
-						y0 = y3;
-						y3 = y2;
-						y2 = y1;
-						y1 = Tmp;
-					}
-
-					if(Graphics()->HasTextureArraysSupport())
-					{
-						Graphics()->QuadsSetSubsetFree(x0, y0, x1, y1, x2, y2, x3, y3, Index);
-						IGraphics::CQuadItem QuadItem(x * Scale, y * Scale, Scale, Scale);
-						Graphics()->QuadsTex3DDrawTL(&QuadItem, 1);
-					}
-					else
-					{
-						Graphics()->QuadsSetSubsetFree(x0, y0, x1, y1, x2, y2, x3, y3);
-						IGraphics::CQuadItem QuadItem(x * Scale, y * Scale, Scale, Scale);
-						Graphics()->QuadsDrawTL(&QuadItem, 1);
-					}
-				}
+				if(TileRenders(Index, Flags))
+					DrawTileQuad(x, y, 1, 1, Index, Flags);
+				x += pTiles[c].m_Skip;
 			}
-			x += pTiles[c].m_Skip;
+		}
+	}
+	else
+	{
+		// TClient: draw one quad per TileStep x TileStep block. Sample the
+		// first renderable tile of the block so sparse maps do not disappear.
+		for(int y = StartY; y < EndY; y += TileStep)
+		{
+			for(int x = StartX; x < EndX; x += TileStep)
+			{
+				unsigned char FoundIndex = 0;
+				unsigned char FoundFlags = 0;
+				const int BlockEndY = std::min(y + TileStep, EndY);
+				const int BlockEndX = std::min(x + TileStep, EndX);
+				for(int sy = y; sy < BlockEndY && !FoundIndex; sy++)
+				{
+					int my = sy;
+					if(ExtendTiles)
+						my = std::clamp(my, 0, h - 1);
+					else if(my < 0 || my >= h)
+						continue;
+					for(int sx = x; sx < BlockEndX; sx++)
+					{
+						int mx = sx;
+						if(ExtendTiles)
+							mx = std::clamp(mx, 0, w - 1);
+						else if(mx < 0 || mx >= w)
+							continue;
+						const CTile &Tile = pTiles[mx + my * w];
+						if(TileRenders(Tile.m_Index, Tile.m_Flags))
+						{
+							FoundIndex = Tile.m_Index;
+							FoundFlags = Tile.m_Flags;
+							break;
+						}
+					}
+				}
+				if(!FoundIndex)
+					continue;
+
+				int CellsW = TileStep;
+				int CellsH = TileStep;
+				if(!ExtendTiles)
+				{
+					CellsW = std::min(CellsW, w - x);
+					CellsH = std::min(CellsH, h - y);
+				}
+				if(CellsW > 0 && CellsH > 0)
+					DrawTileQuad(x, y, CellsW, CellsH, FoundIndex, FoundFlags);
+			}
 		}
 	}
 

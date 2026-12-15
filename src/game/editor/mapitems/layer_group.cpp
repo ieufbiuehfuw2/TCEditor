@@ -64,17 +64,21 @@ void CLayerGroup::MapScreen()
 
 void CLayerGroup::Render(const CEditorMap *pRenderMap)
 {
-	MapScreen();
+	// TClient: MapScreen() used to recompute this mapping several times per
+	// frame (once here, once per clipping layer). Reuse it and use it to skip
+	// layers that are entirely outside the current view.
+	const CScreenRect GroupScreenRect = Mapping();
+	Graphics()->MapScreen(GroupScreenRect);
 
 	if(m_UseClipping)
 	{
-		CScreenRect ScreenRect = Map()->m_pGameGroup->Mapping();
-		float ScreenWidth = ScreenRect.Width();
-		float ScreenHeight = ScreenRect.Height();
-		float Left = m_ClipX - ScreenRect.m_TopLeft.x;
-		float Top = m_ClipY - ScreenRect.m_TopLeft.y;
-		float Right = (m_ClipX + m_ClipW) - ScreenRect.m_TopLeft.x;
-		float Bottom = (m_ClipY + m_ClipH) - ScreenRect.m_TopLeft.y;
+		CScreenRect GameScreenRect = Map()->m_pGameGroup->Mapping();
+		float ScreenWidth = GameScreenRect.Width();
+		float ScreenHeight = GameScreenRect.Height();
+		float Left = m_ClipX - GameScreenRect.m_TopLeft.x;
+		float Top = m_ClipY - GameScreenRect.m_TopLeft.y;
+		float Right = (m_ClipX + m_ClipW) - GameScreenRect.m_TopLeft.x;
+		float Bottom = (m_ClipY + m_ClipH) - GameScreenRect.m_TopLeft.y;
 
 		int ClipX = (int)std::round(Left * Graphics()->ScreenWidth() / ScreenWidth);
 		int ClipY = (int)std::round(Top * Graphics()->ScreenHeight() / ScreenHeight);
@@ -88,7 +92,7 @@ void CLayerGroup::Render(const CEditorMap *pRenderMap)
 
 	for(auto &pLayer : m_vpLayers)
 	{
-		if(pLayer->m_Visible)
+		if(pLayer->m_Visible && pLayer->IsVisibleInRect(GroupScreenRect))
 		{
 			if(pLayer->m_Type == LAYERTYPE_TILES)
 			{
@@ -110,7 +114,7 @@ void CLayerGroup::Render(const CEditorMap *pRenderMap)
 
 	for(auto &pLayer : m_vpLayers)
 	{
-		if(pLayer->m_Visible && pLayer->m_Type == LAYERTYPE_TILES && !pLayer->IsEntitiesLayer())
+		if(pLayer->m_Visible && pLayer->IsVisibleInRect(GroupScreenRect) && pLayer->m_Type == LAYERTYPE_TILES && !pLayer->IsEntitiesLayer())
 		{
 			std::shared_ptr<CLayerTiles> pTiles = std::static_pointer_cast<CLayerTiles>(pLayer);
 			if(pTiles->m_HasGame || pTiles->m_HasFront || pTiles->m_HasTele || pTiles->m_HasSpeedup || pTiles->m_HasTune || pTiles->m_HasSwitch)
@@ -193,6 +197,26 @@ void CLayerGroup::ModifyImageIndex(const FIndexModifyFunction &IndexModifyFuncti
 	{
 		pLayer->ModifyImageIndex(IndexModifyFunction);
 	}
+}
+
+bool CLayerGroup::IsImageAssigned(int ImageIndex) const
+{
+	for(const auto &pLayer : m_vpLayers)
+	{
+		if(!pLayer)
+			continue;
+		if(pLayer->m_Type == LAYERTYPE_QUADS)
+		{
+			if(std::static_pointer_cast<CLayerQuads>(pLayer)->m_Image == ImageIndex)
+				return true;
+		}
+		else if(pLayer->m_Type == LAYERTYPE_TILES)
+		{
+			if(std::static_pointer_cast<CLayerTiles>(pLayer)->m_Image == ImageIndex)
+				return true;
+		}
+	}
+	return false;
 }
 
 void CLayerGroup::ModifyEnvelopeIndex(const FIndexModifyFunction &IndexModifyFunction)

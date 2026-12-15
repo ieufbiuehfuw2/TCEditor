@@ -11,10 +11,11 @@ public:
 	~CLayerSounds() override;
 
 	void Render(const CEditorMap *pRenderMap) override;
+	bool IsVisibleInRect(const CScreenRect &ScreenRect) const override;
 	CSoundSource *NewSource(int x, int y);
 
 	void BrushSelecting(CUIRect Rect) override;
-	int BrushGrab(CLayerGroup *pBrush, CUIRect Rect) override;
+	int BrushGrab(CLayerGroup *pBrush, CUIRect Rect, const std::vector<vec2> *pPolygon = nullptr) override;
 	void BrushPlace(CLayer *pBrush, vec2 WorldPos) override;
 
 	CUi::EPopupMenuFunctionResult RenderProperties(CUIRect *pToolbox) override;

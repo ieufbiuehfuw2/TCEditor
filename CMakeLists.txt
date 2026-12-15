@@ -3003,6 +3003,7 @@ if(CLIENT)
     file_browser.h
     font_typer.cpp
     font_typer.h
+    gif_import.cpp
     group_colors.cpp
     layer_selector.cpp
     layer_selector.h

@@ -18,6 +18,37 @@ void CEditor::UpdateTooltip(const void *pId, const CUIRect *pRect, const char *p
 ColorRGBA CEditor::GetButtonColor(const void *pId, int Checked)
 {
 	const bool Hot = Ui()->HotItem() == pId;
+	if(EditorTheme::ClassicUi())
+	{
+		// Standard DDNet/Rushie editor button palette
+		if(Checked < 0)
+			return ColorRGBA(0.0f, 0.0f, 0.0f, 0.5f);
+		switch(Checked)
+		{
+		case EditorButtonChecked::DANGEROUS_ACTION:
+			return ColorRGBA(1.0f, 0.0f, 0.0f, Hot ? 0.75f : 0.5f);
+		case EditorButtonChecked::POSITIVE_ACTION:
+			return ColorRGBA(0.0f, 1.0f, 0.0f, Hot ? 0.75f : 0.5f);
+		case 8: // invisible
+			return ColorRGBA(0, 0, 0, 0);
+		case 7: // selected + game layers
+			return ColorRGBA(1, 0, 0, Hot ? 0.4f : 0.2f);
+		case 6: // game layers
+			return ColorRGBA(1, 1, 1, Hot ? 0.4f : 0.2f);
+		case 5: // selected + image/sound should be embedded
+			return ColorRGBA(1, 0, 0, Hot ? 0.75f : 0.5f);
+		case 4: // image/sound should be embedded
+			return ColorRGBA(1, 0, 0, Hot ? 1.0f : 0.875f);
+		case 3: // selected + unused image/sound
+			return ColorRGBA(1, 0, 1, Hot ? 0.75f : 0.5f);
+		case 2: // unused image/sound
+			return ColorRGBA(0, 0, 1, Hot ? 0.75f : 0.5f);
+		case 1: // selected
+			return ColorRGBA(1, 0, 0, Hot ? 0.75f : 0.5f);
+		default: // regular
+			return ColorRGBA(1, 1, 1, Hot ? 0.75f : 0.5f);
+		}
+	}
 	if(Checked < 0)
 		return ColorRGBA(1.0f, 1.0f, 1.0f, Hot ? 0.07f : 0.035f);
 
@@ -67,9 +98,6 @@ ColorRGBA CEditor::GetButtonBorderColor(const void *pId, int Checked)
 // Draws the button background as a rounded pill: a border rect with the fill inset by 1px
 void CEditor::DrawButtonBg(const void *pId, int Checked, const CUIRect *pRect, int Corners, float Rounding, const ColorRGBA *pBgColor)
 {
-	pRect->Draw(GetButtonBorderColor(pId, Checked), Corners, Rounding);
-	CUIRect Inner = *pRect;
-	Inner.Margin(1.0f, &Inner);
 	ColorRGBA Fill;
 	if(pBgColor != nullptr)
 	{
@@ -79,6 +107,16 @@ void CEditor::DrawButtonBg(const void *pId, int Checked, const CUIRect *pRect, i
 	}
 	else
 		Fill = GetButtonColor(pId, Checked);
+
+	if(EditorTheme::ClassicUi())
+	{
+		pRect->Draw(Fill, Corners, 3.0f);
+		return;
+	}
+
+	pRect->Draw(GetButtonBorderColor(pId, Checked), Corners, Rounding);
+	CUIRect Inner = *pRect;
+	Inner.Margin(1.0f, &Inner);
 	Inner.Draw(Fill, Corners, std::max(Rounding - 1.0f, 0.0f));
 }
 
@@ -99,7 +137,7 @@ int CEditor::DoButton_Editor(const void *pId, const char *pText, int Checked, co
 	DrawButtonBg(pId, Checked, pRect, IGraphics::CORNER_ALL);
 	CUIRect NewRect = *pRect;
 	SLabelProperties Props;
-	if(Checked < 0)
+	if(Checked < 0 && !EditorTheme::ClassicUi())
 		Props.SetColor(ColorRGBA(0.45f, 0.45f, 0.45f, 1.0f));
 	Ui()->DoLabel(&NewRect, pText, 10.0f, TEXTALIGN_MC, Props);
 	Checked %= 2;
@@ -112,10 +150,17 @@ int CEditor::DoButton_Env(const void *pId, const char *pText, int Checked, const
 	float Alpha = Ui()->HotItem() == pId ? 1.0f : 0.75f;
 	ColorRGBA Color = ColorRGBA(BaseColor.r * Bright, BaseColor.g * Bright, BaseColor.b * Bright, Alpha);
 
-	pRect->Draw(ColorRGBA(1, 1, 1, 0.10f), Corners, EditorTheme::BUTTON_ROUNDING);
-	CUIRect Inner = *pRect;
-	Inner.Margin(1.0f, &Inner);
-	Inner.Draw(Color, Corners, EditorTheme::BUTTON_ROUNDING - 1.0f);
+	if(EditorTheme::ClassicUi())
+	{
+		pRect->Draw(Color, Corners, 3.0f);
+	}
+	else
+	{
+		pRect->Draw(ColorRGBA(1, 1, 1, 0.10f), Corners, EditorTheme::BUTTON_ROUNDING);
+		CUIRect Inner = *pRect;
+		Inner.Margin(1.0f, &Inner);
+		Inner.Draw(Color, Corners, EditorTheme::BUTTON_ROUNDING - 1.0f);
+	}
 	Ui()->DoLabel(pRect, pText, 10.0f, TEXTALIGN_MC);
 	Checked %= 2;
 	return DoButtonLogic(pId, Checked, pRect, BUTTONFLAG_LEFT, pToolTip);
@@ -131,7 +176,7 @@ int CEditor::DoButton_Ex(const void *pId, const char *pText, int Checked, const 
 	SLabelProperties Props;
 	Props.m_MaxWidth = Rect.w;
 	Props.m_EllipsisAtEnd = true;
-	if(Checked < 0)
+	if(Checked < 0 && !EditorTheme::ClassicUi())
 		Props.SetColor(ColorRGBA(0.45f, 0.45f, 0.45f, 1.0f));
 	Ui()->DoLabel(&Rect, pText, FontSize, Align, Props);
 
@@ -145,7 +190,7 @@ int CEditor::DoButton_FontIcon(const void *pId, const char *pText, int Checked, 
 	TextRender()->SetFontPreset(EFontPreset::ICON_FONT);
 	TextRender()->SetRenderFlags(ETextRenderFlags::TEXT_RENDER_FLAG_ONLY_ADVANCE_WIDTH | ETextRenderFlags::TEXT_RENDER_FLAG_NO_X_BEARING | ETextRenderFlags::TEXT_RENDER_FLAG_NO_Y_BEARING);
 	SLabelProperties Props;
-	if(Checked < 0)
+	if(Checked < 0 && !EditorTheme::ClassicUi())
 		Props.SetColor(ColorRGBA(0.45f, 0.45f, 0.45f, 1.0f));
 	Ui()->DoLabel(pRect, pText, FontSize, TEXTALIGN_MC, Props);
 	TextRender()->SetRenderFlags(0);
@@ -157,7 +202,7 @@ int CEditor::DoButton_FontIcon(const void *pId, const char *pText, int Checked, 
 int CEditor::DoButton_MenuItem(const void *pId, const char *pText, int Checked, const CUIRect *pRect, int Flags, const char *pToolTip)
 {
 	if((Ui()->HotItem() == pId && Checked == 0) || Checked > 0)
-		pRect->Draw(GetButtonColor(pId, Checked), IGraphics::CORNER_ALL, 4.0f);
+		pRect->Draw(GetButtonColor(pId, Checked), IGraphics::CORNER_ALL, EditorTheme::ClassicUi() ? 3.0f : 4.0f);
 
 	CUIRect Rect;
 	pRect->VMargin(5.0f, &Rect);
@@ -184,7 +229,7 @@ int CEditor::DoButton_DraggableEx(const void *pId, const char *pText, int Checke
 	SLabelProperties Props;
 	Props.m_MaxWidth = Rect.w;
 	Props.m_EllipsisAtEnd = true;
-	if(Checked < 0)
+	if(Checked < 0 && !EditorTheme::ClassicUi())
 		Props.SetColor(ColorRGBA(0.45f, 0.45f, 0.45f, 1.0f));
 	Ui()->DoLabel(&Rect, pText, FontSize, TEXTALIGN_MC, Props);
 
@@ -321,7 +366,11 @@ SEditResult<int> CEditor::UiDoValueSelector(const void *pId, CUIRect *pRect, con
 			str_format(aBuf, sizeof(aBuf), "#%06X", Current);
 		else
 			str_format(aBuf, sizeof(aBuf), "%d", Current);
-		if(pColor)
+		if(EditorTheme::ClassicUi())
+		{
+			pRect->Draw(pColor ? *pColor : GetButtonColor(pId, 0), Corners, 3.0f);
+		}
+		else if(pColor)
 		{
 			pRect->Draw(ColorRGBA(1, 1, 1, 0.10f), Corners, EditorTheme::BUTTON_ROUNDING);
 			CUIRect Inner = *pRect;

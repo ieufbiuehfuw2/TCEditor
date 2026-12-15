@@ -115,8 +115,14 @@ int CMapGrid::GridLineDistance() const
 		return 128;
 	else if(ZoomValue <= 1550.0f)
 		return 256;
-	else
+	else if(ZoomValue <= 3000.0f)
 		return 512;
+	else if(ZoomValue <= 6000.0f)
+		return 1024;
+	// TClient: the editor can now zoom out to 10000, so keep the grid lines
+	// reasonably far apart instead of drawing a dense mesh of subpixel lines.
+	else
+		return 2048;
 }
 
 void CMapGrid::SnapToGrid(vec2 &Position) const

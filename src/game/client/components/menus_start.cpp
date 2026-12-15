@@ -162,19 +162,39 @@ void CMenusStart::RenderStartMenu(CUIRect MainView)
 	char aTBuf[64];
 	str_format(aTBuf, sizeof(aTBuf), CLIENT_NAME " %s", CLIENT_RELEASE_VERSION);
 	Ui()->DoLabel(&TClientVersion, aTBuf, 14.0f, TEXTALIGN_MR);
-#if defined(CONF_AUTOUPDATE)
+
+	// TCEditor fork version and GitHub update status
+	CUIRect TCEditorVersion;
+	MainView.HSplitTop(15.0f, &TCEditorVersion, &MainView);
+	TCEditorVersion.VSplitRight(40.0f, &TCEditorVersion, nullptr);
+	char aEditorVersionBuf[64];
+	str_format(aEditorVersionBuf, sizeof(aEditorVersionBuf), "TCEditor v%s", TCEDITOR_VERSION);
+	Ui()->DoLabel(&TCEditorVersion, aEditorVersionBuf, 14.0f, TEXTALIGN_MR);
+
 	CUIRect UpdateToDateText;
 	MainView.HSplitTop(15.0f, &UpdateToDateText, nullptr);
 	UpdateToDateText.VSplitRight(40.0f, &UpdateToDateText, nullptr);
-	if(!GameClient()->m_TClient.NeedUpdate() && GameClient()->m_TClient.m_FetchedTClientInfo)
+	const bool TCEditorUpdate = GameClient()->m_TClient.NeedTCEditorUpdate();
+	if(TCEditorUpdate)
 	{
-		Ui()->DoLabel(&UpdateToDateText, TCLocalize("(On Latest)"), 14.0f, TEXTALIGN_MR);
+		char aUpdateBuf[96];
+		str_format(aUpdateBuf, sizeof(aUpdateBuf), "Update available: v%s", GameClient()->m_TClient.m_aTCEditorVersionStr);
+		SLabelProperties UpdateStatusProps;
+		UpdateStatusProps.SetColor(ColorRGBA(1.0f, 0.4f, 0.4f, 1.0f));
+		Ui()->DoLabel(&UpdateToDateText, aUpdateBuf, 14.0f, TEXTALIGN_MR, UpdateStatusProps);
+	}
+	else if(!GameClient()->m_TClient.m_FetchedTCEditorInfo)
+	{
+		Ui()->DoLabel(&UpdateToDateText, "(Checking for updates...)", 14.0f, TEXTALIGN_MR);
+	}
+	else if(GameClient()->m_TClient.m_TCEditorInfoFailed)
+	{
+		Ui()->DoLabel(&UpdateToDateText, "(Update check failed)", 14.0f, TEXTALIGN_MR);
 	}
 	else
 	{
-		Ui()->DoLabel(&UpdateToDateText, TCLocalize("(Fetching Update Info)"), 14.0f, TEXTALIGN_MR);
+		Ui()->DoLabel(&UpdateToDateText, "(On Latest)", 14.0f, TEXTALIGN_MR);
 	}
-#endif
 	static CButtonContainer s_ConsoleButton;
 	TextRender()->SetFontPreset(EFontPreset::ICON_FONT);
 	TextRender()->SetRenderFlags(ETextRenderFlags::TEXT_RENDER_FLAG_ONLY_ADVANCE_WIDTH | ETextRenderFlags::TEXT_RENDER_FLAG_NO_X_BEARING | ETextRenderFlags::TEXT_RENDER_FLAG_NO_Y_BEARING | ETextRenderFlags::TEXT_RENDER_FLAG_NO_PIXEL_ALIGNMENT | ETextRenderFlags::TEXT_RENDER_FLAG_NO_OVERSIZE);
@@ -188,6 +208,26 @@ void CMenusStart::RenderStartMenu(CUIRect MainView)
 	CUIRect VersionUpdate;
 	MainView.HSplitBottom(20.0f, nullptr, &VersionUpdate);
 	VersionUpdate.VMargin(VMargin, &VersionUpdate);
+	if(TCEditorUpdate)
+	{
+		CUIRect DownloadButton;
+		VersionUpdate.VSplitRight(100.0f, &VersionUpdate, &DownloadButton);
+		VersionUpdate.VSplitRight(10.0f, &VersionUpdate, nullptr);
+
+		static CButtonContainer s_TCEditorDownloadButton;
+		if(GameClient()->m_Menus.DoButton_Menu(&s_TCEditorDownloadButton, Localize("Download"), 0, &DownloadButton, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5.0f, 0.0f, ColorRGBA(0.0f, 0.0f, 0.0f, 0.25f)))
+		{
+			Client()->ViewLink(GameClient()->m_TClient.m_aTCEditorDownloadUrl);
+		}
+
+		char aUpdateBuf[128];
+		str_format(aUpdateBuf, sizeof(aUpdateBuf), Localize("TCEditor v%s is out!"), GameClient()->m_TClient.m_aTCEditorVersionStr);
+		SLabelProperties UpdateLabelProps;
+		UpdateLabelProps.SetColor(ColorRGBA(1.0f, 0.4f, 0.4f, 1.0f));
+		Ui()->DoLabel(&VersionUpdate, aUpdateBuf, 14.0f, TEXTALIGN_ML, UpdateLabelProps);
+	}
+	else
+	{
 #if defined(CONF_AUTOUPDATE)
 	CUIRect UpdateButton;
 	VersionUpdate.VSplitRight(100.0f, &VersionUpdate, &UpdateButton);
@@ -265,6 +305,7 @@ void CMenusStart::RenderStartMenu(CUIRect MainView)
 		Ui()->DoLabel(&VersionUpdate, aBuf, 14.0f, TEXTALIGN_ML, UpdateLabelProps);
 	}
 #endif
+	}
 
 	if(NewPage != -1)
 	{

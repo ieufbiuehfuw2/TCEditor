@@ -107,6 +107,9 @@ void CLayerSpeedup::BrushDraw(CLayer *pBrush, vec2 WorldPos)
 			const int SrcIndex = y * pSpeedupLayer->m_Width + x;
 			const int TgtIndex = fy * m_Width + fx;
 
+			if(pSpeedupLayer->m_LassoBrush && pSpeedupLayer->m_pTiles[SrcIndex].m_Index == TILE_AIR)
+				continue;
+
 			SSpeedupTileStateChange::SData Previous{
 				m_pSpeedupTile[TgtIndex].m_Force,
 				m_pSpeedupTile[TgtIndex].m_Angle,
@@ -250,7 +253,7 @@ void CLayerSpeedup::BrushRotate(float Amount)
 	}
 }
 
-void CLayerSpeedup::FillSelection(bool Empty, CLayer *pBrush, CUIRect Rect)
+void CLayerSpeedup::FillSelection(bool Empty, CLayer *pBrush, CUIRect Rect, const std::vector<vec2> *pPolygon)
 {
 	if(m_Readonly || (!Empty && pBrush->m_Type != LAYERTYPE_TILES))
 		return;
@@ -276,11 +279,17 @@ void CLayerSpeedup::FillSelection(bool Empty, CLayer *pBrush, CUIRect Rect)
 			if(fx < 0 || fx >= m_Width || fy < 0 || fy >= m_Height)
 				continue;
 
+			if(pPolygon && !EditorPolygon::PointInPolygon(*pPolygon, vec2((fx + 0.5f) * 32.0f, (fy + 0.5f) * 32.0f)))
+				continue;
+
 			if(!Destructive && GetTile(fx, fy).m_Index)
 				continue;
 
 			const int SrcIndex = Empty ? 0 : (y * pLt->m_Width + x % pLt->m_Width) % (pLt->m_Width * pLt->m_Height);
 			const int TgtIndex = fy * m_Width + fx;
+
+			if(!Empty && pLt->m_LassoBrush && pLt->m_pTiles[SrcIndex].m_Index == TILE_AIR)
+				continue;
 
 			SSpeedupTileStateChange::SData Previous{
 				m_pSpeedupTile[TgtIndex].m_Force,

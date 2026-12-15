@@ -67,6 +67,7 @@ CLayerTiles::CLayerTiles(const CLayerTiles &Other) :
 	m_HasFront = Other.m_HasFront;
 	m_HasSwitch = Other.m_HasSwitch;
 	m_HasTune = Other.m_HasTune;
+	m_LassoBrush = Other.m_LassoBrush;
 
 	str_copy(m_aFilename, Other.m_aFilename);
 }
@@ -186,9 +187,9 @@ void CLayerTiles::Render(const CEditorMap *pRenderMap)
 	const ColorRGBA Color = ColorRGBA(m_Color.r / 255.0f, m_Color.g / 255.0f, m_Color.b / 255.0f, m_Color.a / 255.0f).Multiply(ColorEnv);
 
 	Graphics()->BlendNone();
-	Editor()->RenderMap()->RenderTilemap(m_pTiles, m_Width, m_Height, 32.0f, Color, LAYERRENDERFLAG_OPAQUE);
+	Editor()->RenderMap()->RenderTilemap(m_pTiles, m_Width, m_Height, 32.0f, Color, LAYERRENDERFLAG_OPAQUE, g_Config.m_EdMapOptimization);
 	Graphics()->BlendNormal();
-	Editor()->RenderMap()->RenderTilemap(m_pTiles, m_Width, m_Height, 32.0f, Color, LAYERRENDERFLAG_TRANSPARENT);
+	Editor()->RenderMap()->RenderTilemap(m_pTiles, m_Width, m_Height, 32.0f, Color, LAYERRENDERFLAG_TRANSPARENT, g_Config.m_EdMapOptimization);
 
 	// Render DDRace Layers
 	if(m_RenderOverlays)
@@ -284,7 +285,7 @@ void CLayerTiles::BrushSelecting(CUIRect Rect)
 }
 
 template<typename T>
-static void InitGrabbedLayer(std::shared_ptr<T> &pLayer, CLayerTiles *pThisLayer)
+static void InitGrabbedLayer(std::shared_ptr<T> &pLayer, CLayerTiles *pThisLayer, const std::vector<vec2> *pPolygon)
 {
 	pLayer->m_Image = pThisLayer->m_Image;
 	pLayer->m_HasGame = pThisLayer->m_HasGame;
@@ -293,6 +294,7 @@ static void InitGrabbedLayer(std::shared_ptr<T> &pLayer, CLayerTiles *pThisLayer
 	pLayer->m_HasSpeedup = pThisLayer->m_HasSpeedup;
 	pLayer->m_HasSwitch = pThisLayer->m_HasSwitch;
 	pLayer->m_HasTune = pThisLayer->m_HasTune;
+	pLayer->m_LassoBrush = pPolygon != nullptr;
 	if(pThisLayer->Editor()->m_BrushColorEnabled)
 	{
 		pLayer->m_Color = pThisLayer->m_Color;
@@ -300,7 +302,7 @@ static void InitGrabbedLayer(std::shared_ptr<T> &pLayer, CLayerTiles *pThisLayer
 	}
 }
 
-int CLayerTiles::BrushGrab(CLayerGroup *pBrush, CUIRect Rect)
+int CLayerTiles::BrushGrab(CLayerGroup *pBrush, CUIRect Rect, const std::vector<vec2> *pPolygon)
 {
 	CIntRect r;
 	Convert(Rect, &r);
@@ -309,11 +311,31 @@ int CLayerTiles::BrushGrab(CLayerGroup *pBrush, CUIRect Rect)
 	if(!r.w || !r.h)
 		return 0;
 
+	// TClient: lasso selection keeps only the tiles whose center is inside
+	// the polygon, the grabbed layer still has the polygon's bounding box.
+	auto InsidePolygon = [&](int x, int y) {
+		return !pPolygon || EditorPolygon::PointInPolygon(*pPolygon, vec2((r.x + x + 0.5f) * 32.0f, (r.y + y + 0.5f) * 32.0f));
+	};
+	if(pPolygon)
+	{
+		bool AnyInside = false;
+		for(int y = 0; y < r.h && !AnyInside; y++)
+		{
+			for(int x = 0; x < r.w && !AnyInside; x++)
+			{
+				if(InsidePolygon(x, y))
+					AnyInside = true;
+			}
+		}
+		if(!AnyInside)
+			return 0;
+	}
+
 	// create new layers
 	if(m_HasTele)
 	{
 		std::shared_ptr<CLayerTele> pGrabbed = std::make_shared<CLayerTele>(pBrush->Map(), r.w, r.h);
-		InitGrabbedLayer(pGrabbed, this);
+		InitGrabbedLayer(pGrabbed, this, pPolygon);
 
 		pBrush->AddLayer(pGrabbed);
 
@@ -321,6 +343,8 @@ int CLayerTiles::BrushGrab(CLayerGroup *pBrush, CUIRect Rect)
 		{
 			for(int x = 0; x < r.w; x++)
 			{
+				if(!InsidePolygon(x, y))
+					continue;
 				// copy the tiles
 				pGrabbed->m_pTiles[y * pGrabbed->m_Width + x] = GetTile(r.x + x, r.y + y);
 
@@ -357,7 +381,7 @@ int CLayerTiles::BrushGrab(CLayerGroup *pBrush, CUIRect Rect)
 	else if(m_HasSpeedup)
 	{
 		std::shared_ptr<CLayerSpeedup> pGrabbed = std::make_shared<CLayerSpeedup>(pBrush->Map(), r.w, r.h);
-		InitGrabbedLayer(pGrabbed, this);
+		InitGrabbedLayer(pGrabbed, this, pPolygon);
 
 		pBrush->AddLayer(pGrabbed);
 
@@ -365,6 +389,8 @@ int CLayerTiles::BrushGrab(CLayerGroup *pBrush, CUIRect Rect)
 		{
 			for(int x = 0; x < r.w; x++)
 			{
+				if(!InsidePolygon(x, y))
+					continue;
 				// copy the tiles
 				pGrabbed->m_pTiles[y * pGrabbed->m_Width + x] = GetTile(r.x + x, r.y + y);
 
@@ -401,7 +427,7 @@ int CLayerTiles::BrushGrab(CLayerGroup *pBrush, CUIRect Rect)
 	else if(m_HasSwitch)
 	{
 		std::shared_ptr<CLayerSwitch> pGrabbed = std::make_shared<CLayerSwitch>(pBrush->Map(), r.w, r.h);
-		InitGrabbedLayer(pGrabbed, this);
+		InitGrabbedLayer(pGrabbed, this, pPolygon);
 
 		pBrush->AddLayer(pGrabbed);
 
@@ -409,6 +435,8 @@ int CLayerTiles::BrushGrab(CLayerGroup *pBrush, CUIRect Rect)
 		{
 			for(int x = 0; x < r.w; x++)
 			{
+				if(!InsidePolygon(x, y))
+					continue;
 				// copy the tiles
 				pGrabbed->m_pTiles[y * pGrabbed->m_Width + x] = GetTile(r.x + x, r.y + y);
 
@@ -444,7 +472,7 @@ int CLayerTiles::BrushGrab(CLayerGroup *pBrush, CUIRect Rect)
 	else if(m_HasTune)
 	{
 		std::shared_ptr<CLayerTune> pGrabbed = std::make_shared<CLayerTune>(pBrush->Map(), r.w, r.h);
-		InitGrabbedLayer(pGrabbed, this);
+		InitGrabbedLayer(pGrabbed, this, pPolygon);
 
 		pBrush->AddLayer(pGrabbed);
 
@@ -453,6 +481,8 @@ int CLayerTiles::BrushGrab(CLayerGroup *pBrush, CUIRect Rect)
 		{
 			for(int x = 0; x < r.w; x++)
 			{
+				if(!InsidePolygon(x, y))
+					continue;
 				pGrabbed->m_pTiles[y * pGrabbed->m_Width + x] = GetTile(r.x + x, r.y + y);
 
 				if(!Editor()->m_ShowPicker)
@@ -493,21 +523,22 @@ int CLayerTiles::BrushGrab(CLayerGroup *pBrush, CUIRect Rect)
 		{
 			pGrabbed = std::make_shared<CLayerTiles>(pBrush->Map(), r.w, r.h);
 		}
-		InitGrabbedLayer(pGrabbed, this);
+		InitGrabbedLayer(pGrabbed, this, pPolygon);
 
 		pBrush->AddLayer(pGrabbed);
 
 		// copy the tiles
 		for(int y = 0; y < r.h; y++)
 			for(int x = 0; x < r.w; x++)
-				pGrabbed->m_pTiles[y * pGrabbed->m_Width + x] = GetTile(r.x + x, r.y + y);
+				if(InsidePolygon(x, y))
+					pGrabbed->m_pTiles[y * pGrabbed->m_Width + x] = GetTile(r.x + x, r.y + y);
 		str_copy(pGrabbed->m_aFilename, pGrabbed->Map()->m_aFilename);
 	}
 
 	return 1;
 }
 
-void CLayerTiles::FillSelection(bool Empty, CLayer *pBrush, CUIRect Rect)
+void CLayerTiles::FillSelection(bool Empty, CLayer *pBrush, CUIRect Rect, const std::vector<vec2> *pPolygon)
 {
 	if(m_Readonly || (!Empty && pBrush->m_Type != LAYERTYPE_TILES))
 		return;
@@ -523,6 +554,10 @@ void CLayerTiles::FillSelection(bool Empty, CLayer *pBrush, CUIRect Rect)
 
 	bool Destructive = Editor()->m_BrushDrawDestructive || Empty || pLt->IsEmpty();
 
+	auto InsidePolygon = [&](int fx, int fy) {
+		return !pPolygon || EditorPolygon::PointInPolygon(*pPolygon, vec2((fx + 0.5f) * 32.0f, (fy + 0.5f) * 32.0f));
+	};
+
 	for(int y = 0; y < h; y++)
 	{
 		for(int x = 0; x < w; x++)
@@ -531,6 +566,9 @@ void CLayerTiles::FillSelection(bool Empty, CLayer *pBrush, CUIRect Rect)
 			int fy = y + sy;
 
 			if(fx < 0 || fx >= m_Width || fy < 0 || fy >= m_Height)
+				continue;
+
+			if(!InsidePolygon(fx, fy))
 				continue;
 
 			bool HasTile = GetTile(fx, fy).m_Index;
@@ -546,10 +584,14 @@ void CLayerTiles::FillSelection(bool Empty, CLayer *pBrush, CUIRect Rect)
 				}
 			}
 
+			const int SrcIndex = Empty ? 0 : (y * pLt->m_Width + x % pLt->m_Width) % (pLt->m_Width * pLt->m_Height);
+			if(!Empty && pLt->m_LassoBrush && pLt->m_pTiles[SrcIndex].m_Index == TILE_AIR)
+				continue;
+
 			if(!Destructive && HasTile)
 				continue;
 
-			SetTile(fx, fy, Empty ? CTile{TILE_AIR} : pLt->m_pTiles[(y * pLt->m_Width + x % pLt->m_Width) % (pLt->m_Width * pLt->m_Height)]);
+			SetTile(fx, fy, Empty ? CTile{TILE_AIR} : pLt->m_pTiles[SrcIndex]);
 		}
 	}
 	FlagModified(sx, sy, w, h);
@@ -573,6 +615,9 @@ void CLayerTiles::BrushDraw(CLayer *pBrush, vec2 WorldPos)
 			int fy = y + sy;
 
 			if(fx < 0 || fx >= m_Width || fy < 0 || fy >= m_Height)
+				continue;
+
+			if(pTileLayer->m_LassoBrush && pTileLayer->CLayerTiles::GetTile(x, y).m_Index == TILE_AIR)
 				continue;
 
 			bool HasTile = GetTile(fx, fy).m_Index;

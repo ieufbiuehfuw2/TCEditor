@@ -59,6 +59,17 @@ public:
 	void ResetTClientInfoTask();
 	bool NeedUpdate();
 
+	// TCEditor: latest release information from GitHub
+	std::shared_ptr<IHttpRequest> m_pTCEditorInfoTask = nullptr;
+	void FetchTCEditorInfo();
+	void FinishTCEditorInfo();
+	void ResetTCEditorInfoTask();
+	bool NeedTCEditorUpdate() const;
+	bool m_FetchedTCEditorInfo = false;
+	bool m_TCEditorInfoFailed = false;
+	char m_aTCEditorVersionStr[32] = "0";
+	char m_aTCEditorDownloadUrl[512] = "";
+
 	void RenderMiniVoteHud();
 	void RenderCenterLines();
 	void RenderCtfFlag(vec2 Pos, float Alpha);

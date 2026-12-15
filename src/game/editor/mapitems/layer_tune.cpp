@@ -108,6 +108,9 @@ void CLayerTune::BrushDraw(CLayer *pBrush, vec2 WorldPos)
 			const int SrcIndex = y * pTuneLayer->m_Width + x;
 			const int TgtIndex = fy * m_Width + fx;
 
+			if(pTuneLayer->m_LassoBrush && pTuneLayer->m_pTiles[SrcIndex].m_Index == TILE_AIR)
+				continue;
+
 			STuneTileStateChange::SData Previous{
 				m_pTuneTile[TgtIndex].m_Number,
 				m_pTuneTile[TgtIndex].m_Type,
@@ -218,7 +221,7 @@ void CLayerTune::BrushRotate(float Amount)
 	}
 }
 
-void CLayerTune::FillSelection(bool Empty, CLayer *pBrush, CUIRect Rect)
+void CLayerTune::FillSelection(bool Empty, CLayer *pBrush, CUIRect Rect, const std::vector<vec2> *pPolygon)
 {
 	if(m_Readonly || (!Empty && pBrush->m_Type != LAYERTYPE_TILES))
 		return;
@@ -244,11 +247,17 @@ void CLayerTune::FillSelection(bool Empty, CLayer *pBrush, CUIRect Rect)
 			if(fx < 0 || fx >= m_Width || fy < 0 || fy >= m_Height)
 				continue;
 
+			if(pPolygon && !EditorPolygon::PointInPolygon(*pPolygon, vec2((fx + 0.5f) * 32.0f, (fy + 0.5f) * 32.0f)))
+				continue;
+
 			if(!Destructive && GetTile(fx, fy).m_Index)
 				continue;
 
 			const int SrcIndex = Empty ? 0 : (y * pLt->m_Width + x % pLt->m_Width) % (pLt->m_Width * pLt->m_Height);
 			const int TgtIndex = fy * m_Width + fx;
+
+			if(!Empty && pLt->m_LassoBrush && pLt->m_pTiles[SrcIndex].m_Index == TILE_AIR)
+				continue;
 
 			STuneTileStateChange::SData Previous{
 				m_pTuneTile[TgtIndex].m_Number,
