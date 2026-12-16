@@ -3983,14 +3983,7 @@ endif()
 if(TARGET game-server)
   list(APPEND CPACK_TARGETS game-server)
 endif()
-# On Windows ship the console tools in a separate archive so players only get
-# the client and server. They are still built and packaged, just separately.
-if(TARGET_OS STREQUAL "windows")
-  set(CPACK_TARGETS_TOOLS ${TARGET_TOOLS})
-else()
-  set(CPACK_TARGETS_TOOLS)
-  list(APPEND CPACK_TARGETS ${TARGET_TOOLS})
-endif()
+list(APPEND CPACK_TARGETS ${TARGET_TOOLS})
 
 if(STEAMAPI_KIND STREQUAL SHARED)
   list(APPEND CPACK_TARGETS ${TARGET_STEAMAPI})
@@ -4290,35 +4283,13 @@ foreach(ext zip tar.gz tar.xz)
   list(APPEND PACKAGE_TARGETS package_${EXT_SLUG})
 endforeach()
 
-if(TARGET_OS STREQUAL "windows" AND TOOLS AND CPACK_TARGETS_TOOLS)
-  set(TOOLS_PACKAGE_FILE_NAME ${CPACK_PACKAGE_FILE_NAME}-tools)
-  set(TOOLS_TMPDIR pack_${CPACK_PACKAGE_FILE_NAME}_tools/${TOOLS_PACKAGE_FILE_NAME})
-  set(TOOLS_COPY_TARGET_COMMANDS)
-  foreach(target ${CPACK_TARGETS_TOOLS})
-    list(APPEND TOOLS_COPY_TARGET_COMMANDS COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:${target}> ${TOOLS_TMPDIR}/)
-  endforeach()
-  add_custom_command(OUTPUT ${TOOLS_PACKAGE_FILE_NAME}.zip
-    COMMAND ${CMAKE_COMMAND} -E remove_directory pack_${CPACK_PACKAGE_FILE_NAME}_tools
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${TOOLS_TMPDIR}
-    ${TOOLS_COPY_TARGET_COMMANDS}
-    COMMAND ${CMAKE_COMMAND} -E chdir pack_${CPACK_PACKAGE_FILE_NAME}_tools ${CMAKE_COMMAND} -E tar c ../${TOOLS_PACKAGE_FILE_NAME}.zip --format=zip -- ${TOOLS_PACKAGE_FILE_NAME}/
-    DEPENDS ${CPACK_TARGETS_TOOLS}
-  )
-  add_custom_target(package_tools_zip DEPENDS ${TOOLS_PACKAGE_FILE_NAME}.zip)
-  list(APPEND PACKAGE_TARGETS package_tools_zip)
-endif()
-
 set(PACKAGE_DEFAULT tar_xz)
 if(TARGET_OS STREQUAL "windows")
   set(PACKAGE_DEFAULT zip)
 elseif(TARGET_OS STREQUAL "mac")
   set(PACKAGE_DEFAULT dmg)
 endif()
-set(PACKAGE_DEFAULT_DEPS package_${PACKAGE_DEFAULT})
-if(TARGET package_tools_zip)
-  list(APPEND PACKAGE_DEFAULT_DEPS package_tools_zip)
-endif()
-add_custom_target(package_default DEPENDS ${PACKAGE_DEFAULT_DEPS})
+add_custom_target(package_default DEPENDS package_${PACKAGE_DEFAULT})
 
 add_custom_target(package_all DEPENDS ${PACKAGE_TARGETS})
 
@@ -4326,7 +4297,6 @@ add_custom_target(package_all DEPENDS ${PACKAGE_TARGETS})
 unset(CPACK_SOURCE_FILES)
 unset(CPACK_SOURCE_FILES_INVERTED)
 unset(CPACK_TARGETS)
-unset(CPACK_TARGETS_TOOLS)
 unset(CPACK_DIRS)
 unset(CPACK_FILES)
 unset(CPACK_GEN_FILES)

@@ -297,7 +297,6 @@ jobs:
         ${{ matrix.cmake-path }}cmake --build . --config Release --target package_default
         mkdir artifacts
         mv ${{ matrix.package-file }} artifacts
-        if ls ./*-tools.zip >/dev/null 2>&1; then mv ./*-tools.zip artifacts; fi
 
     - name: Upload Artifacts
       uses: actions/upload-artifact@v6
