@@ -39,6 +39,11 @@ jobs:
           repository: ${{ env.TARGET_REPOSITORY }}
           run-id: ${{ github.event.inputs.run_id }}
 
+      - name: Delete existing release for tag
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release delete "${{ github.event.inputs.tag_name }}" --yes --cleanup-tag=false || true
+
       - name: Create Release
         id: create_release
         uses: actions/create-release@v1
@@ -57,28 +62,28 @@ jobs:
 
           for dir in ./artifacts/*/ ; do
             os=$(basename "$dir")
-            # Find the single file in the OS directory
-            file=$(find "$dir" -type f | head -n 1)
-
-            if [ -z "$file" ]; then
-              echo "No artifact found in directory $dir. Skipping."
-              continue
-            fi
-            filename=$(basename "$file")
-            extension=""
-            for ext in "${multi_ext[@]}"; do
-              if [[ "$filename" == *.$ext ]]; then
-                extension="$ext"
-                break
+            for file in "$dir"*; do
+              [ -f "$file" ] || continue
+              filename=$(basename "$file")
+              extension=""
+              for ext in "${multi_ext[@]}"; do
+                if [[ "$filename" == *.$ext ]]; then
+                  extension="$ext"
+                  break
+                fi
+              done
+              if [ -z "$extension" ]; then
+                extension="${filename##*.}"
               fi
+              if [[ "$filename" == *-tools.$extension ]]; then
+                new_name="${CLIENT_NAME}-${os}-tools.${extension}"
+              else
+                new_name="${CLIENT_NAME}-${os}.${extension}"
+              fi
+              echo "Renaming $file to $new_name"
+              mv "$file" "./artifacts/$new_name"
+              echo "Moved $new_name to ./artifacts/"
             done
-            if [ -z "$extension" ]; then
-              extension="${filename##*.}"
-            fi
-            new_name="${CLIENT_NAME}-${os}.${extension}"
-            echo "Renaming $file to $new_name"
-            mv "$file" "./artifacts/$new_name"
-            echo "Moved $new_name to ./artifacts/"
           done
 
       - name: List artifacts directory
@@ -94,4 +99,14 @@ jobs:
           upload_url: ${{ steps.create_release.outputs.upload_url }}
           asset_path: ./artifacts/${{ env.CLIENT_NAME }}-windows.zip
           asset_name: ${{ env.CLIENT_NAME }}-windows.zip
+          asset_content_type: application/zip
+
+      - name: Upload Windows (tools)
+        uses: actions/upload-release-asset@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          upload_url: ${{ steps.create_release.outputs.upload_url }}
+          asset_path: ./artifacts/${{ env.CLIENT_NAME }}-windows-tools.zip
+          asset_name: ${{ env.CLIENT_NAME }}-windows-tools.zip
           asset_content_type: application/zip
