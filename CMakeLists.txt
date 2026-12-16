@@ -3000,6 +3000,8 @@ if(CLIENT)
     editor_server_settings.h
     editor_trackers.cpp
     editor_trackers.h
+    editor_tutorial.cpp
+    editor_tutorial.h
     editor_ui.cpp
     editor_ui.h
     enums.h

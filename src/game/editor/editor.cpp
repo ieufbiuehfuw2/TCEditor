@@ -5369,6 +5369,8 @@ void CEditor::Render()
 	if(m_GuiActive)
 		RenderTooltip(TooltipRect);
 
+	m_Tutorial.Render();
+
 	Ui()->RenderBackButton();
 	RenderMousePointer();
 }
@@ -5937,6 +5939,7 @@ void CEditor::Init()
 	Reset();
 	AddDefaultMap();
 
+	m_vComponents.emplace_back(m_Tutorial);
 	m_vComponents.emplace_back(m_MapView);
 	m_vComponents.emplace_back(m_EnvelopeEditor);
 	m_vComponents.emplace_back(m_MapSettingsBackend);
@@ -6272,6 +6275,9 @@ void CEditor::OnActivate()
 	// TClient: restore the last editor session (open maps and view) once
 	if(!m_SessionRestored)
 		RestoreEditorSession();
+
+	if(!g_Config.m_EdTutorialShown && m_Dialog == DIALOG_NONE)
+		m_Tutorial.Open();
 }
 
 // TClient: save the list of open maps and their camera state so the editor

@@ -6,6 +6,7 @@
 #include "editor_history.h"
 #include "editor_server_settings.h"
 #include "editor_trackers.h"
+#include "editor_tutorial.h"
 #include "editor_ui.h"
 #include "font_typer.h"
 #include "layer_selector.h"
@@ -70,6 +71,7 @@ enum
 	DIALOG_QUICK_PROMPT,
 	DIALOG_AUTOMAPPER,
 	DIALOG_TILESETS,
+	DIALOG_TUTORIAL,
 
 	// The font typer component sets m_Dialog
 	// while it is active to make sure no other component
@@ -130,6 +132,7 @@ class CEditor : public IEditor
 	CPrompt m_Prompt;
 	CFontTyper m_FontTyper;
 	CQuadKnife m_QuadKnife;
+	CEditorTutorial m_Tutorial;
 
 	IGraphics::CTextureHandle m_EntitiesTexture;
 

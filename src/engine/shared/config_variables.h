@@ -143,6 +143,7 @@ MACRO_CONFIG_INT(EdLayerSelector, ed_layer_selector, 1, 0, 1, CFGFLAG_CLIENT | C
 MACRO_CONFIG_INT(EdShowIngameEntities, ed_show_ingame_entities, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show how weapons, shields, snowflakes and flags appear ingame")
 MACRO_CONFIG_INT(EdMapOptimization, ed_map_optimization, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Reduce editor rendering detail when zoomed far out (coarser tile/quad LOD and simplified handles)")
 MACRO_CONFIG_INT(EdClassicUi, ed_classic_ui, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Use the standard editor interface style instead of the TClient dark theme")
+MACRO_CONFIG_INT(EdTutorialShown, ed_tutorial_shown, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Whether the editor tutorial has already been shown")
 
 MACRO_CONFIG_INT(ClShowWelcome, cl_show_welcome, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show welcome message indicating the first launch of the client")
 MACRO_CONFIG_INT(ClMotdTime, cl_motd_time, 10, 0, 100, CFGFLAG_CLIENT | CFGFLAG_SAVE, "How long to show the server message of the day")
